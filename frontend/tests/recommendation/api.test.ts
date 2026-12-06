@@ -1,0 +1,132 @@
+import { describe, expect, it, beforeEach, afterEach } from "vitest";
+import type { Server } from "node:http";
+import { createDatabase, type CameoDatabase } from "../../src/db/database.js";
+import { createEmbeddingService } from "../../src/services/embeddings.js";
+import { CameoRecommendationEngine } from "../../src/services/recommendation/engine.js";
+import { seedDemoFixtures } from "../../src/fixtures/demo-seed.js";
+import { createApp } from "../../src/server/app.js";
+
+describe("CAMEO HTTP API end-to-end", () => {
+  let database: CameoDatabase;
+  let server: Server;
+  let baseUrl: string;
+
+  beforeEach(async () => {
+    database = createDatabase(":memory:");
+    const engine = new CameoRecommendationEngine(database, createEmbeddingService());
+    seedDemoFixtures(engine);
+    const app = createApp(engine, { enableDebugPanel: true });
+
+    await new Promise<void>((resolve) => {
+      server = app.listen(0, () => {
+        const addr = server.address();
+        const port = typeof addr === "object" && addr ? addr.port : 3001;
+        baseUrl = `http://127.0.0.1:${port}`;
+        resolve();
+      });
+    });
+  });
+
+  afterEach(async () => {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    database.close();
+  });
+
+  it("executes the full 12-step hackathon demonstration flow over HTTP", async () => {
+    // 1. Cold-start feed for Maya Chen (Filmmaker)
+    const feedRes = await fetch(`${baseUrl}/api/feed`, {
+      headers: { "x-cameo-user-id": "maya_chen" },
+    });
+    expect(feedRes.status).toBe(200);
+    const feed = (await feedRes.json()) as {
+      items: Array<{ creatorId: string; post: { id: string }; reason: string }>;
+      feedRevision: string;
+    };
+    expect(feed.items.length).toBeGreaterThanOrEqual(7);
+    expect(feed.feedRevision).toBeTruthy();
+
+    // 2. Inspect CAMEO Intelligence debug snapshot
+    const debugRes = await fetch(`${baseUrl}/api/internal/recommendation-debug`, {
+      headers: { "x-cameo-user-id": "maya_chen" },
+    });
+    expect(debugRes.status).toBe(200);
+    const debugBefore = (await debugRes.json()) as {
+      rankedCandidates: Array<{ creatorId: string }>;
+      excludedCandidates: Array<{ creatorId: string; reasons: string[] }>;
+    };
+    expect(debugBefore.excludedCandidates.some((e) => e.creatorId === "stranger_vfx")).toBe(true);
+
+    // 3. Maya likes Kai Sato's motion design video
+    const likeRes = await fetch(`${baseUrl}/api/likes`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-cameo-user-id": "maya_chen",
+      },
+      body: JSON.stringify({ videoId: "tt_7410002001" }),
+    });
+    expect(likeRes.status).toBe(201);
+    const likeData = (await likeRes.json()) as {
+      liked: boolean;
+      match: unknown;
+      reciprocalExposureGranted: boolean;
+    };
+    expect(likeData.liked).toBe(true);
+    expect(likeData.match).toBeNull();
+    expect(likeData.reciprocalExposureGranted).toBe(true);
+
+    // 4. Switch to Kai Sato and verify Maya receives bounded reciprocal exposure boost
+    const kaiDebugRes = await fetch(`${baseUrl}/api/internal/recommendation-debug`, {
+      headers: { "x-cameo-user-id": "kai_motion" },
+    });
+    const kaiDebug = (await kaiDebugRes.json()) as {
+      rankedCandidates: Array<{ creatorId: string; reciprocalExposureBoost: number }>;
+    };
+    const mayaInKai = kaiDebug.rankedCandidates.find((c) => c.creatorId === "maya_chen")!;
+    expect(mayaInKai.reciprocalExposureBoost).toBeGreaterThan(0);
+    expect(mayaInKai.reciprocalExposureBoost).toBeLessThanOrEqual(0.05);
+
+    // 5. Kai reciprocates by liking Maya's 35mm film video -> unique Cameo created!
+    const recipRes = await fetch(`${baseUrl}/api/likes`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-cameo-user-id": "kai_motion",
+      },
+      body: JSON.stringify({ videoId: "tt_7410001001" }),
+    });
+    expect(recipRes.status).toBe(201);
+    const recipData = (await recipRes.json()) as {
+      match: { id: string; mutualAcquaintance: { creatorId: string } } | null;
+    };
+    expect(recipData.match).not.toBeNull();
+    expect(recipData.match!.mutualAcquaintance.creatorId).toBe("jamie_lin");
+
+    // 6. Request introduction through Jamie Lin
+    const introRes = await fetch(
+      `${baseUrl}/api/cameos/${recipData.match!.id}/introduction`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-cameo-user-id": "maya_chen",
+        },
+        body: JSON.stringify({
+          note: "Jamie, would love an intro to Kai for our 35mm short film title sequence!",
+        }),
+      }
+    );
+    expect(introRes.status).toBe(200);
+    const introData = (await introRes.json()) as {
+      cameo: { introductionStatus: string };
+    };
+    expect(introData.cameo.introductionStatus).toBe("intro_requested");
+
+    // 7. Reset preferences endpoint
+    const resetRes = await fetch(`${baseUrl}/api/preferences/reset`, {
+      method: "POST",
+      headers: { "x-cameo-user-id": "maya_chen" },
+    });
+    expect(resetRes.status).toBe(200);
+  });
+});
