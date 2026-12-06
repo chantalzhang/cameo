@@ -33,6 +33,9 @@ class FeedTests(unittest.TestCase):
             "url": "https://www.instagram.com/reel/DEMO_1/",
             "creator": {"username": "demo", "name": "Demo", "profile_url": "https://www.instagram.com/demo/"},
             "caption": "Fictional demo post",
+            "hashtags": ["fashiondesign"], "mentions": ["demo_model"],
+            "published_at": "2026-12-01T12:00:00.000Z",
+            "duration_seconds": 12.5, "transcript": None,
         }]
         self.path.write_text(json.dumps(posts))
         response = self.client.get("/feed")
