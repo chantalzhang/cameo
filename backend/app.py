@@ -32,11 +32,12 @@ def health():
 
 @app.get("/feed")
 def feed(limit: int = Query(20, ge=1, le=100), offset: int = Query(0, ge=0),
-         roles: list[str] = Query(default=[]), styles: list[str] = Query(default=[])) -> list[dict]:
-    return load_feed(limit, offset, roles, styles)
+         roles: list[str] = Query(default=[]), styles: list[str] = Query(default=[]),
+         inline_only: bool = Query(False)) -> list[dict]:
+    return load_feed(limit, offset, roles, styles, inline_only=inline_only)
 
 
-def load_feed(limit, offset, roles, styles, member_id=None):
+def load_feed(limit, offset, roles, styles, member_id=None, inline_only=False):
     database_url = os.environ.get("DATABASE_URL", "").strip()
     if not database_url:
         raise HTTPException(status_code=503, detail="Feed unavailable.")
@@ -54,7 +55,8 @@ def load_feed(limit, offset, roles, styles, member_id=None):
                 """, (roles, styles)).fetchall()
                 if unknown:
                     raise HTTPException(status_code=422, detail="Unknown role or style.")
-            return connection.execute("""
+            inline_filter = "and p.inline_playable is true" if inline_only else ""
+            return connection.execute(f"""
                 with creator_scores as (
                     select c.id,
                         exists (
@@ -79,7 +81,13 @@ def load_feed(limit, offset, roles, styles, member_id=None):
                 where (%s::uuid is null or c.id <> (
                     select creator_id from public.member_profiles where id = %s
                 ))
-                order by scores.complementary desc, scores.shared_styles desc,
+                {inline_filter}
+                order by case
+                             when p.inline_playable is true then 0
+                             when p.inline_playable is null then 1
+                             else 2
+                         end asc,
+                         scores.complementary desc, scores.shared_styles desc,
                          p.published_at desc nulls last, p.id desc
                 limit %s offset %s
             """, (roles, styles, member_id, member_id, limit, offset)).fetchall()
@@ -89,10 +97,11 @@ def load_feed(limit, offset, roles, styles, member_id=None):
 
 @app.get("/me/feed")
 def member_feed(user: Annotated[AuthUser, Depends(get_current_user)],
-                limit: int = Query(20, ge=1, le=100), offset: int = Query(0, ge=0)):
+                limit: int = Query(20, ge=1, le=100), offset: int = Query(0, ge=0),
+                inline_only: bool = Query(False)):
     with database() as connection:
         profile = read_profile(connection, user.id)
-    return load_feed(limit, offset, profile["roles"], profile["styles"], user.id)
+    return load_feed(limit, offset, profile["roles"], profile["styles"], user.id, inline_only=inline_only)
 
 
 @app.get("/catalog")
