@@ -101,7 +101,11 @@ async function demoFetch<T>(
   });
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
-    throw new Error(body.error || `Request failed (${res.status})`);
+    const err = new Error(body.error || `Request failed (${res.status})`) as Error & {
+      status?: number;
+    };
+    err.status = res.status;
+    throw err;
   }
   return res.json() as Promise<T>;
 }
@@ -156,21 +160,30 @@ const FALLBACK_CATALOG: FastApiCatalog = {
 
 export const cameoApi = {
   // --- Auth & Catalog (works across FastAPI and Demo modes) ---
-  async getCatalog(mode: BackendMode, userId: string): Promise<FastApiCatalog> {
+  async getCatalog(
+    mode: BackendMode,
+    userId: string,
+    signal?: AbortSignal
+  ): Promise<FastApiCatalog> {
     try {
       if (mode === "fastapi") {
-        return await fastApiFetch<FastApiCatalog>("/catalog");
+        return await fastApiFetch<FastApiCatalog>("/catalog", null, { signal });
       }
-      return await demoFetch<FastApiCatalog>("/api/catalog", userId);
-    } catch {
+      return await demoFetch<FastApiCatalog>("/api/catalog", userId, { signal });
+    } catch (err) {
+      if ((err as Error).name === "AbortError") throw err;
       return FALLBACK_CATALOG;
     }
   },
 
-  async getFastApiCurrentUser(bearerToken?: string | null): Promise<FastApiAuthUser | null> {
+  async getFastApiCurrentUser(
+    bearerToken?: string | null,
+    signal?: AbortSignal
+  ): Promise<FastApiAuthUser | null> {
     try {
-      return await fastApiFetch<FastApiAuthUser>("/me", bearerToken);
+      return await fastApiFetch<FastApiAuthUser>("/me", bearerToken, { signal });
     } catch (err) {
+      if ((err as Error).name === "AbortError") throw err;
       const status = (err as { status?: number }).status;
       if (status === 401 || status === 403) return null;
       throw err;
@@ -181,10 +194,14 @@ export const cameoApi = {
     await fastApiFetch<void>("/auth/logout", bearerToken, { method: "POST" });
   },
 
-  async getFastApiProfile(bearerToken?: string | null): Promise<FastApiProfile | null> {
+  async getFastApiProfile(
+    bearerToken?: string | null,
+    signal?: AbortSignal
+  ): Promise<FastApiProfile | null> {
     try {
-      return await fastApiFetch<FastApiProfile>("/me/profile", bearerToken);
+      return await fastApiFetch<FastApiProfile>("/me/profile", bearerToken, { signal });
     } catch (err) {
+      if ((err as Error).name === "AbortError") throw err;
       const status = (err as { status?: number }).status;
       if (status === 401 || status === 404) return null;
       throw err;
@@ -208,6 +225,7 @@ export const cameoApi = {
     roles?: string[];
     styles?: string[];
     bearerToken?: string | null;
+    signal?: AbortSignal;
   }): Promise<FeedResponse> {
     const limit = params.limit ?? 20;
     const offset = params.offset ?? 0;
@@ -226,18 +244,24 @@ export const cameoApi = {
 
     const raw = await fastApiFetch<FastApiFeedPost[] | FeedResponse>(
       endpoint,
-      params.bearerToken
+      params.bearerToken,
+      { signal: params.signal }
     );
     return normalizeFastApiFeedResponse(raw, offset, limit);
   },
 
   // --- Demo Engine APIs (Local TS Express Backend) ---
-  listCreators(userId: string) {
-    return demoFetch<{ creators: CreatorSummary[] }>("/api/creators", userId);
+  listCreators(userId: string, signal?: AbortSignal) {
+    return demoFetch<{ creators: CreatorSummary[] }>("/api/creators", userId, { signal });
   },
   getFeed(
     userId: string,
-    params: { limit?: number; cursor?: string; excludeCreatorIds?: string[] } = {}
+    params: {
+      limit?: number;
+      cursor?: string;
+      excludeCreatorIds?: string[];
+      signal?: AbortSignal;
+    } = {}
   ) {
     const qs = new URLSearchParams();
     if (params.limit) qs.set("limit", String(params.limit));
@@ -245,7 +269,9 @@ export const cameoApi = {
     if (params.excludeCreatorIds && params.excludeCreatorIds.length > 0) {
       qs.set("excludeCreatorIds", params.excludeCreatorIds.join(","));
     }
-    return demoFetch<FeedResponse>(`/api/feed?${qs.toString()}`, userId);
+    return demoFetch<FeedResponse>(`/api/feed?${qs.toString()}`, userId, {
+      signal: params.signal,
+    });
   },
   likeVideo(userId: string, videoId: string) {
     return demoFetch<LikeResult>("/api/likes", userId, {
@@ -277,8 +303,8 @@ export const cameoApi = {
       }
     );
   },
-  getPreferences(userId: string) {
-    return demoFetch<UserPreferencesPayload>("/api/preferences", userId);
+  getPreferences(userId: string, signal?: AbortSignal) {
+    return demoFetch<UserPreferencesPayload>("/api/preferences", userId, { signal });
   },
   updatePreferences(
     userId: string,
@@ -302,8 +328,8 @@ export const cameoApi = {
       { method: "POST" }
     );
   },
-  getCameos(userId: string) {
-    return demoFetch<{ cameos: CameoMatch[] }>("/api/cameos", userId);
+  getCameos(userId: string, signal?: AbortSignal) {
+    return demoFetch<{ cameos: CameoMatch[] }>("/api/cameos", userId, { signal });
   },
   requestIntroduction(userId: string, cameoId: string, note: string) {
     return demoFetch<{ cameo: CameoMatch }>(
@@ -315,8 +341,10 @@ export const cameoApi = {
       }
     );
   },
-  getDebugSnapshot(userId: string) {
-    return demoFetch<DebugSnapshot>("/api/internal/recommendation-debug", userId);
+  getDebugSnapshot(userId: string, signal?: AbortSignal) {
+    return demoFetch<DebugSnapshot>("/api/internal/recommendation-debug", userId, {
+      signal,
+    });
   },
 };
 

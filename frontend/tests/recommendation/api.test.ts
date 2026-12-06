@@ -129,4 +129,34 @@ describe("CAMEO HTTP API end-to-end", () => {
     });
     expect(resetRes.status).toBe(200);
   });
+
+  it("keeps /api/feed functional when debug panel is disabled (403)", async () => {
+    const db2 = createDatabase(":memory:");
+    const eng2 = new CameoRecommendationEngine(db2, createEmbeddingService());
+    seedDemoFixtures(eng2);
+    const appDisabled = createApp(eng2, { enableDebugPanel: false });
+
+    const srv = await new Promise<Server>((resolve) => {
+      const s = appDisabled.listen(0, () => resolve(s));
+    });
+    const addr = srv.address();
+    const port = typeof addr === "object" && addr ? addr.port : 0;
+    const url = `http://127.0.0.1:${port}`;
+
+    try {
+      const [feedRes, debugRes] = await Promise.all([
+        fetch(`${url}/api/feed`, { headers: { "x-cameo-user-id": "maya_chen" } }),
+        fetch(`${url}/api/internal/recommendation-debug`, {
+          headers: { "x-cameo-user-id": "maya_chen" },
+        }),
+      ]);
+      expect(feedRes.status).toBe(200);
+      expect(debugRes.status).toBe(403);
+      const feedData = (await feedRes.json()) as { items: unknown[] };
+      expect(feedData.items.length).toBeGreaterThan(0);
+    } finally {
+      await new Promise<void>((resolve) => srv.close(() => resolve()));
+      db2.close();
+    }
+  });
 });
