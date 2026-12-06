@@ -30,7 +30,7 @@ class MemberDatabaseCase(unittest.TestCase):
         self.connection = psycopg.connect(url, autocommit=True)
         self.addCleanup(self.connection.close)
         self.connection.execute("truncate public.creators, public.posts cascade")
-        self.enterContext(patch.dict(os.environ, {"DATABASE_URL": url, "CAMEO_APP_URL": "https://testserver/"}))
+        self.enterContext(patch.dict(os.environ, {"DATABASE_URL": url, "CAMEO_APP_URL": "https://testserver/", "OPENAI_API_KEY": ""}))
         self.clients, self.ids = [], []
         for index in range(3):
             creator = self.connection.execute("""
