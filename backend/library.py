@@ -5,8 +5,8 @@ from __future__ import annotations
 import json
 import os
 from datetime import datetime
+from http.client import IncompleteRead
 from urllib.error import URLError
-from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 from backend.sessions import database
@@ -33,7 +33,7 @@ def download_limited(url: str, limit: int = MAX_BYTES, timeout: int = 45) -> byt
                 if total > limit:
                     return None
                 chunks.append(block)
-    except (URLError, OSError, TimeoutError):
+    except (URLError, OSError, TimeoutError, IncompleteRead):
         return None
     data = b"".join(chunks)
     if len(data) < 1024 or b"ftyp" not in data[:32]:
@@ -52,9 +52,9 @@ def apify_reels(username: str, limit: int = MAX_VIDEOS) -> list[dict]:
     }).encode()
     request = Request(
         "https://api.apify.com/v2/acts/"
-        f"{APIFY_ACTOR}/run-sync-get-dataset-items?{urlencode({'token': token})}",
+        f"{APIFY_ACTOR}/run-sync-get-dataset-items",
         data=body,
-        headers={"Content-Type": "application/json"},
+        headers={"Content-Type": "application/json", "Authorization": f"Bearer {token}"},
         method="POST",
     )
     try:
@@ -66,10 +66,13 @@ def apify_reels(username: str, limit: int = MAX_VIDEOS) -> list[dict]:
         return []
     reels = []
     for item in payload:
-        if not isinstance(item, dict):
+        if not isinstance(item, dict) or item.get("error"):
+            continue
+        owner = item.get("ownerUsername") or item.get("owner_username")
+        if isinstance(owner, str) and owner.lower() != username.lower():
             continue
         video_url = item.get("videoUrl") or item.get("video_url")
-        external_id = str(item.get("id") or item.get("shortCode") or "")
+        external_id = str(item.get("shortCode") or item.get("id") or "")
         permalink = item.get("url") or ""
         if not external_id or not isinstance(video_url, str):
             continue
@@ -108,7 +111,7 @@ def store_member_videos(member_id, clips: list[dict]) -> int:
         data = clip.get("media")
         if not isinstance(data, (bytes, bytearray)):
             data = download_limited(clip.get("video_url") or "")
-        if not data:
+        if not data or len(data) > MAX_BYTES:
             continue
         seen.add(external_id)
         saved.append((
@@ -121,14 +124,43 @@ def store_member_videos(member_id, clips: list[dict]) -> int:
         ))
         if len(saved) >= MAX_VIDEOS:
             break
+    if not saved:
+        return 0
     with database() as connection:
-        connection.execute("delete from public.member_source_videos where member_id = %s", (member_id,))
         for row in saved:
             connection.execute("""
                 insert into public.member_source_videos
                     (member_id, external_id, permalink, caption, published_at, byte_size, media)
                 values (%s, %s, %s, %s, %s, %s, %s)
+                on conflict (member_id, external_id) do update set
+                    permalink = excluded.permalink,
+                    caption = excluded.caption,
+                    published_at = excluded.published_at,
+                    byte_size = excluded.byte_size,
+                    media = excluded.media,
+                    fetched_at = now()
             """, (member_id, *row))
+        connection.execute("""
+            delete from public.member_source_videos
+            where member_id = %s and id not in (
+                select id from public.member_source_videos
+                where member_id = %s
+                order by published_at desc nulls last, fetched_at desc
+                limit %s
+            )
+        """, (member_id, member_id, MAX_VIDEOS))
+        refreshed = connection.execute("""
+            update public.remix_jobs j
+            set status = 'queued', error = null, started_at = null, finished_at = null
+            from public.matches m
+            where j.match_id = m.id
+              and j.status = 'failed'
+              and %s in (m.member_a_id, m.member_b_id)
+            returning j.match_id
+        """, (member_id,)).fetchall()
+    from backend.remix_jobs import kick
+    for row in refreshed:
+        kick(row["match_id"])
     return len(saved)
 
 
@@ -146,15 +178,15 @@ def ingest_member_library(member_id, username: str, graph_posts: list[dict]) -> 
             "published_at": post.get("published_at"),
             "video_url": media_url,
         })
-    have = {str(clip["external_id"]) for clip in clips}
-    if len(clips) < MAX_VIDEOS:
-        for reel in apify_reels(username, MAX_VIDEOS):
-            if reel["external_id"] in have:
-                continue
-            clips.append(reel)
-            have.add(reel["external_id"])
-            if len(clips) >= MAX_VIDEOS:
-                break
-    if not clips:
-        return 0
-    return store_member_videos(member_id, clips)
+    saved = store_member_videos(member_id, clips) if clips else 0
+    if saved >= MAX_VIDEOS:
+        return saved
+    have = {str(clip.get("external_id")) for clip in clips}
+    extra = []
+    for reel in apify_reels(username, MAX_VIDEOS):
+        if reel["external_id"] in have:
+            continue
+        extra.append(reel)
+    if not extra:
+        return saved
+    return saved + store_member_videos(member_id, extra)

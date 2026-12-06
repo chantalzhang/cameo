@@ -102,13 +102,15 @@ def instagram_identity(code):
     if not isinstance(media, list) or any(not isinstance(item, dict) for item in media):
         raise HTTPException(502, "Invalid Instagram media response.")
     posts = []
+    rejected = False
     for item in media:
         if item.get("media_product_type") != "REELS":
             continue
         parsed = urlsplit(item.get("permalink") or "")
         parts = parsed.path.strip("/").split("/")
         if parsed.scheme != "https" or parsed.netloc not in ("www.instagram.com", "instagram.com") or len(parts) != 2 or parts[0] != "reel" or not parts[1]:
-            raise HTTPException(502, "Invalid Instagram Reel URL.")
+            rejected = True
+            continue
         record = {
             "id": parts[1], "platform": "instagram",
             "url": f"https://www.instagram.com/reel/{parts[1]}/",
@@ -122,6 +124,8 @@ def instagram_identity(code):
         posts.append(record)
         if len(posts) == 20:
             break
+    if rejected and not posts:
+        raise HTTPException(502, "Invalid Instagram Reel URL.")
     return profile, posts
 
 

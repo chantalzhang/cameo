@@ -21,7 +21,9 @@ from backend.sessions import database
 router = APIRouter()
 CurrentUser = Annotated[AuthUser, Depends(get_current_user)]
 _running: set[str] = set()
+_waiting: list[str] = []
 _lock = threading.Lock()
+_slots = threading.BoundedSemaphore(1)
 ENGINE_ROOT = Path(__file__).resolve().parents[1] / "video generation" / "video-engine"
 REPO_ROOT = ENGINE_ROOT.parent
 
@@ -37,9 +39,16 @@ def enqueue(connection, match_id) -> None:
 def kick(match_id) -> None:
     key = str(match_id)
     with _lock:
-        if key in _running:
+        if key in _running or key in _waiting:
+            return
+        if not _slots.acquire(blocking=False):
+            _waiting.append(key)
             return
         _running.add(key)
+    _start(key)
+
+
+def _start(key: str) -> None:
     thread = threading.Thread(target=_safe_run, args=(key,), name=f"remix-{key[:8]}", daemon=True)
     thread.start()
 
@@ -48,15 +57,27 @@ def _safe_run(match_id: str) -> None:
     try:
         _run(match_id)
     finally:
+        nxt = None
         with _lock:
             _running.discard(match_id)
+            if _waiting:
+                nxt = _waiting.pop(0)
+                _running.add(nxt)
+            else:
+                _slots.release()
+        if nxt:
+            _start(nxt)
 
 
 def _run(match_id: str) -> None:
     with database() as connection:
         job = connection.execute("""
-            update public.remix_jobs set status = 'running', error = null, finished_at = null
-            where match_id = %s and status in ('queued', 'failed')
+            update public.remix_jobs
+            set status = 'running', error = null, started_at = now(), finished_at = null
+            where match_id = %s and (
+                status in ('queued', 'failed')
+                or (status = 'running' and (started_at is null or started_at < now() - interval '20 minutes'))
+            )
             returning match_id
         """, (match_id,)).fetchone()
         if job is None:
@@ -65,7 +86,7 @@ def _run(match_id: str) -> None:
     try:
         output, timeline = render_match(match)
     except Exception as exc:
-        message = str(exc)[:500] or exc.__class__.__name__
+        message = "Remix failed. It will run again after more videos are saved."
         with database() as connection:
             connection.execute("""
                 update public.remix_jobs
@@ -146,12 +167,17 @@ def remix_status(match_id: UUID, user: CurrentUser):
         if match is None or user.id not in (match["member_a_id"], match["member_b_id"]):
             raise HTTPException(404, "Match not found.")
         job = connection.execute("""
-            select status, error, finished_at, output is not null as has_video
+            select status, error,
+                   status = 'running' and (started_at is null or started_at < now() - interval '20 minutes') as stale
             from public.remix_jobs where match_id = %s
         """, (match_id,)).fetchone()
     if job is None:
-        raise HTTPException(404, "Remix has not been queued.")
-    if job["status"] == "queued":
+        with database() as connection:
+            enqueue(connection, match_id)
+        kick(match_id)
+        return {"match_id": str(match_id), "status": "queued", "error": None}
+    stale = job["status"] == "running" and job.get("stale")
+    if job["status"] in ("queued", "failed") or stale:
         kick(match_id)
     return {"match_id": str(match_id), "status": job["status"], "error": job["error"]}
 
@@ -167,4 +193,6 @@ def remix_video(match_id: UUID, user: CurrentUser):
         """, (match_id,)).fetchone()
     if job is None or job["status"] != "ready" or not job["output"]:
         raise HTTPException(404, "Remix is not ready.")
-    return Response(content=bytes(job["output"]), media_type="video/mp4")
+    response = Response(content=bytes(job["output"]), media_type="video/mp4")
+    response.headers["Cache-Control"] = "no-store"
+    return response
