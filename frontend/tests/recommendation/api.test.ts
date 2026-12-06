@@ -159,4 +159,75 @@ describe("CAMEO HTTP API end-to-end", () => {
       db2.close();
     }
   });
+
+  it("proxies /auth/instagram/start and /auth/instagram/callback to FastAPI without returning SPA HTML or breaking cookie path", async () => {
+    const http = await import("node:http");
+
+    // Stub FastAPI OAuth server mimicking backend/instagram.py cookie scope `path=/auth/instagram`
+    const stubFastApi = http.createServer((req, res) => {
+      if (req.url?.startsWith("/auth/instagram/start")) {
+        res.writeHead(302, {
+          Location: "https://www.instagram.com/oauth/authorize?state=abc123",
+          "Set-Cookie": "cameo_oauth_state=abc123; Path=/auth/instagram; HttpOnly; SameSite=Lax",
+        });
+        res.end();
+        return;
+      }
+      if (req.url?.startsWith("/auth/instagram/callback")) {
+        const cookieHeader = req.headers.cookie || "";
+        if (!cookieHeader.includes("cameo_oauth_state=abc123")) {
+          res.writeHead(400, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ detail: "Invalid sign-in state." }));
+          return;
+        }
+        res.writeHead(303, { Location: "/" });
+        res.end();
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+
+    await new Promise<void>((resolve) => stubFastApi.listen(0, () => resolve()));
+    const stubAddr = stubFastApi.address();
+    const stubPort = typeof stubAddr === "object" && stubAddr ? stubAddr.port : 0;
+
+    const db3 = createDatabase(":memory:");
+    const eng3 = new CameoRecommendationEngine(db3, createEmbeddingService());
+    const prodApp = createApp(eng3, {
+      serveStaticClient: true,
+      fastApiTarget: `http://127.0.0.1:${stubPort}`,
+    });
+
+    const prodSrv = await new Promise<Server>((resolve) => {
+      const s = prodApp.listen(0, () => resolve(s));
+    });
+    const prodAddr = prodSrv.address();
+    const prodPort = typeof prodAddr === "object" && prodAddr ? prodAddr.port : 0;
+    const prodUrl = `http://127.0.0.1:${prodPort}`;
+
+    try {
+      const startRes = await fetch(`${prodUrl}/auth/instagram/start`, {
+        redirect: "manual",
+      });
+      expect(startRes.status).toBe(302);
+      const setCookie = startRes.headers.get("set-cookie") || "";
+      expect(setCookie).toContain("Path=/auth/instagram");
+      expect(setCookie).not.toContain("/fastapi/auth/instagram");
+
+      // Documented callback /auth/instagram/callback matches Path=/auth/instagram
+      const cbRes = await fetch(
+        `${prodUrl}/auth/instagram/callback?state=abc123&code=ok`,
+        {
+          redirect: "manual",
+          headers: { Cookie: "cameo_oauth_state=abc123" },
+        }
+      );
+      expect(cbRes.status).toBe(303);
+    } finally {
+      await new Promise<void>((resolve) => prodSrv.close(() => resolve()));
+      await new Promise<void>((resolve) => stubFastApi.close(() => resolve()));
+      db3.close();
+    }
+  });
 });

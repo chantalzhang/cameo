@@ -2,6 +2,8 @@ import express, { type Request, type Response } from "express";
 import cors from "cors";
 import path from "node:path";
 import fs from "node:fs";
+import http from "node:http";
+import https from "node:https";
 import type { CameoRecommendationEngine } from "../services/recommendation/engine.js";
 import type { InteractionType } from "../types/index.js";
 import { computeCombinedPreferenceVector } from "../services/recommendation/reciprocal-affinity.js";
@@ -13,9 +15,68 @@ function resolveUserId(req: Request): string {
   return (headerUser || queryUser || "maya_chen").trim();
 }
 
+/**
+ * Lightweight reverse proxy to forward `/auth/*` and `/fastapi/*` to FastAPI in production
+ * when VITE_API_BASE_URL is unset (same-site deployment). Never serves SPA index.html for OAuth/API routes.
+ */
+function proxyToFastApi(req: Request, res: Response, targetOrigin: string, stripFastApiPrefix: boolean) {
+  let targetUrl: URL;
+  try {
+    const upstreamPath = stripFastApiPrefix
+      ? req.originalUrl.replace(/^\/fastapi/, "") || "/"
+      : req.originalUrl;
+    targetUrl = new URL(upstreamPath, targetOrigin);
+  } catch {
+    res.status(502).json({ error: "Invalid FASTAPI_TARGET configuration." });
+    return;
+  }
+
+  const client = targetUrl.protocol === "https:" ? https : http;
+  const headers: Record<string, string | string[] | undefined> = {
+    ...req.headers,
+    host: targetUrl.host,
+  };
+
+  const proxyReq = client.request(
+    targetUrl,
+    {
+      method: req.method,
+      headers,
+    },
+    (proxyRes) => {
+      res.status(proxyRes.statusCode ?? 502);
+      for (const [key, value] of Object.entries(proxyRes.headers)) {
+        if (value !== undefined) {
+          res.setHeader(key, value);
+        }
+      }
+      proxyRes.pipe(res);
+    }
+  );
+
+  proxyReq.on("error", () => {
+    if (!res.headersSent) {
+      res.status(502).json({
+        error: `FastAPI upstream unreachable at ${targetOrigin}. Configure VITE_FASTAPI_TARGET or VITE_API_BASE_URL.`,
+      });
+    }
+  });
+
+  if (req.body && Object.keys(req.body).length > 0 && req.method !== "GET" && req.method !== "HEAD") {
+    const payload = JSON.stringify(req.body);
+    proxyReq.setHeader("Content-Length", Buffer.byteLength(payload));
+    proxyReq.write(payload);
+  }
+  proxyReq.end();
+}
+
 export function createApp(
   engine: CameoRecommendationEngine,
-  options: { enableDebugPanel?: boolean; serveStaticClient?: boolean } = {}
+  options: {
+    enableDebugPanel?: boolean;
+    serveStaticClient?: boolean;
+    fastApiTarget?: string;
+  } = {}
 ) {
   const app = express();
   app.use(cors());
@@ -23,6 +84,11 @@ export function createApp(
 
   const enableDebugPanel =
     options.enableDebugPanel ?? process.env.CAMEO_ENABLE_DEBUG_PANEL !== "false";
+  const fastApiTarget =
+    options.fastApiTarget ??
+    process.env.VITE_FASTAPI_TARGET ??
+    process.env.FASTAPI_URL ??
+    "http://127.0.0.1:8000";
 
   // Health & demo accounts listing
   app.get("/api/health", (_req: Request, res: Response) => {
@@ -195,6 +261,7 @@ export function createApp(
         creatorId: creator.creatorId,
         username: creator.username,
         displayName: creator.displayName,
+        bio: creator.bio,
         creativeDisciplines: creator.creativeDisciplines,
         creativeStyles: creator.creativeStyles,
         offeredCapabilities: creator.offeredCapabilities,
@@ -269,7 +336,6 @@ export function createApp(
       const note = typeof req.body?.note === "string" ? req.body.note : "";
       const updated = engine.matching.requestIntroduction(cameoId, userId, note);
 
-      // Record high-intent introduction_requested signal (1.50 weight)
       engine.recordInteraction({
         userId,
         targetCreatorId: updated.partner.creatorId,
@@ -294,7 +360,6 @@ export function createApp(
         res.status(404).json({ error: "Creator not currently in eligible recommendations" });
         return;
       }
-      // Keep private reciprocal exposure boosts & raw scores off public explanation endpoint
       res.json({
         creatorId: detail.creatorId,
         reason: detail.reason,
@@ -319,6 +384,14 @@ export function createApp(
     } catch (err) {
       res.status(400).json({ error: (err as Error).message });
     }
+  });
+
+  // Forward /auth/* and /fastapi/* to FastAPI upstream so OAuth & FastAPI calls never fall through to SPA HTML
+  app.use("/auth", (req: Request, res: Response) => {
+    proxyToFastApi(req, res, fastApiTarget, false);
+  });
+  app.use("/fastapi", (req: Request, res: Response) => {
+    proxyToFastApi(req, res, fastApiTarget, true);
   });
 
   // Optionally serve built Vite client in production

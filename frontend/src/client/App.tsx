@@ -30,20 +30,14 @@ type MainTab = "feed" | "cameos" | "profile";
 
 const EMPTY_CATALOG: FastApiCatalog = { roles: [], styles: [] };
 
-function isDesktopViewport(): boolean {
-  return typeof window === "undefined" || window.innerWidth >= 1024;
-}
-
 export const App: React.FC = () => {
   const [backendMode, setBackendMode] = useState<BackendMode>(INITIAL_BACKEND_MODE);
   const [activeUserId, setActiveUserId] = useState<string>("maya_chen");
   const [creators, setCreators] = useState<CreatorSummary[]>([]);
   const [catalog, setCatalog] = useState<FastApiCatalog>(EMPTY_CATALOG);
   const [tab, setTab] = useState<MainTab>("feed");
-  // Do not auto-open the desktop Intelligence panel on phone/tablet widths
-  const [intelOpen, setIntelOpen] = useState<boolean>(
-    INITIAL_BACKEND_MODE === "demo" && isDesktopViewport()
-  );
+  // Keep Intelligence drawer closed by default so the phone-width shell is clean on all viewports
+  const [intelOpen, setIntelOpen] = useState<boolean>(false);
   const [debugPanelAvailable, setDebugPanelAvailable] = useState<boolean>(true);
 
   // FastAPI auth + profile + public filter state
@@ -62,9 +56,16 @@ export const App: React.FC = () => {
   const [busyCreatorId, setBusyCreatorId] = useState<string | null>(null);
   const activeIndexRef = useRef<number>(0);
 
-  // Request cancellation + monotonic sequence guards to prevent stale responses overwriting newer state
+  // Request cancellation + monotonic sequence + live mode/user refs so delayed Demo mutations
+  // can NEVER overwrite FastAPI results (or another user's feed) after a mode/user switch.
   const activeAbortRef = useRef<AbortController | null>(null);
+  const mutationAbortRef = useRef<AbortController | null>(null);
   const requestSeqRef = useRef<number>(0);
+  const backendModeRef = useRef<BackendMode>(backendMode);
+  const activeUserIdRef = useRef<string>(activeUserId);
+
+  backendModeRef.current = backendMode;
+  activeUserIdRef.current = activeUserId;
 
   // Demo engine state
   const [cameos, setCameos] = useState<CameoMatch[]>([]);
@@ -85,11 +86,17 @@ export const App: React.FC = () => {
     async (userId: string, signal?: AbortSignal, reqId?: number) => {
       try {
         const snap = await cameoApi.getDebugSnapshot(userId, signal);
+        if (backendModeRef.current !== "demo" || activeUserIdRef.current !== userId) {
+          return;
+        }
         if (reqId !== undefined && reqId !== requestSeqRef.current) return;
         setDebugPanelAvailable(true);
         setDebugSnapshot(snap);
       } catch (err) {
         if ((err as Error).name === "AbortError") return;
+        if (backendModeRef.current !== "demo" || activeUserIdRef.current !== userId) {
+          return;
+        }
         if (reqId !== undefined && reqId !== requestSeqRef.current) return;
         const status = (err as { status?: number }).status;
         if (status === 403) {
@@ -105,6 +112,7 @@ export const App: React.FC = () => {
   const loadDemoState = useCallback(
     async (userId: string) => {
       activeAbortRef.current?.abort();
+      mutationAbortRef.current?.abort();
       const controller = new AbortController();
       activeAbortRef.current = controller;
       const reqId = ++requestSeqRef.current;
@@ -113,6 +121,7 @@ export const App: React.FC = () => {
       setFastApiError(null);
       setPreviousDebugSnapshot(null);
       setLikedCreatorIds(new Set());
+      setBusyCreatorId(null);
       activeIndexRef.current = 0;
 
       try {
@@ -125,7 +134,13 @@ export const App: React.FC = () => {
             cameoApi.getPreferences(userId, controller.signal),
           ]);
 
-        if (reqId !== requestSeqRef.current) return;
+        if (
+          reqId !== requestSeqRef.current ||
+          backendModeRef.current !== "demo" ||
+          activeUserIdRef.current !== userId
+        ) {
+          return;
+        }
 
         setCatalog(catalogRes);
         setCreators(creatorsRes.creators);
@@ -135,11 +150,10 @@ export const App: React.FC = () => {
         setCameos(cameosRes.cameos);
         setPreferences(prefsRes);
 
-        // Load debug panel independently so 403 when disabled never breaks the feed
         void fetchDebugSnapshotSafe(userId, controller.signal, reqId);
       } catch (err) {
         if ((err as Error).name === "AbortError") return;
-        if (reqId !== requestSeqRef.current) return;
+        if (reqId !== requestSeqRef.current || backendModeRef.current !== "demo") return;
         console.error("Failed loading CAMEO demo state:", err);
         setEmptyStateReason((err as Error).message);
       } finally {
@@ -154,6 +168,7 @@ export const App: React.FC = () => {
   const loadFastApiState = useCallback(
     async (rolesFilter: string[], stylesFilter: string[]) => {
       activeAbortRef.current?.abort();
+      mutationAbortRef.current?.abort();
       const controller = new AbortController();
       activeAbortRef.current = controller;
       const reqId = ++requestSeqRef.current;
@@ -162,6 +177,7 @@ export const App: React.FC = () => {
       setFastApiError(null);
       setDebugSnapshot(null);
       setCameos([]);
+      setBusyCreatorId(null);
       activeIndexRef.current = 0;
 
       try {
@@ -170,7 +186,9 @@ export const App: React.FC = () => {
           cameoApi.getFastApiCurrentUser(null, controller.signal),
         ]);
 
-        if (reqId !== requestSeqRef.current) return;
+        if (reqId !== requestSeqRef.current || backendModeRef.current !== "fastapi") {
+          return;
+        }
         setCatalog(catalogRes);
 
         const isSignedIn = Boolean(authUser);
@@ -179,7 +197,9 @@ export const App: React.FC = () => {
         let profile: FastApiProfile | null = null;
         if (isSignedIn) {
           profile = await cameoApi.getFastApiProfile(null, controller.signal);
-          if (reqId !== requestSeqRef.current) return;
+          if (reqId !== requestSeqRef.current || backendModeRef.current !== "fastapi") {
+            return;
+          }
         }
         setFastApiProfile(profile);
 
@@ -192,14 +212,18 @@ export const App: React.FC = () => {
           signal: controller.signal,
         });
 
-        if (reqId !== requestSeqRef.current) return;
+        if (reqId !== requestSeqRef.current || backendModeRef.current !== "fastapi") {
+          return;
+        }
 
         setFeedItems(feedRes.items);
         setFeedRevision(feedRes.feedRevision);
         setEmptyStateReason(feedRes.emptyStateReason);
       } catch (err) {
         if ((err as Error).name === "AbortError") return;
-        if (reqId !== requestSeqRef.current) return;
+        if (reqId !== requestSeqRef.current || backendModeRef.current !== "fastapi") {
+          return;
+        }
         const message = (err as Error).message || "Unable to reach FastAPI backend.";
         setFastApiError(
           `FastAPI backend unreachable (${message}). Start chantalzhang/cameo on :8000 or switch to Demo Engine.`
@@ -225,16 +249,22 @@ export const App: React.FC = () => {
     }
     return () => {
       activeAbortRef.current?.abort();
+      mutationAbortRef.current?.abort();
     };
   }, [backendMode, activeUserId, filterRoles, filterStyles, loadDemoState, loadFastApiState]);
 
   /**
    * Non-disruptive dynamic reranking (Section 22):
-   * Preserves previously viewed items and the currently playing item,
-   * while replacing ONLY the unseen upcoming candidate pool with freshly ranked results.
+   * Guarded by `expectedReqId`, `backendModeRef`, `activeUserIdRef`, and `mutationAbortRef`
+   * so a delayed Demo like/refresh can NEVER replace FastAPI results after switching modes.
    */
   const refreshUnseenPoolNonDisruptively = useCallback(
-    async (userId: string, currentItems: FeedRecommendation[]) => {
+    async (
+      userId: string,
+      currentItems: FeedRecommendation[],
+      expectedReqId: number,
+      signal: AbortSignal
+    ) => {
       const keepCount = Math.min(currentItems.length, activeIndexRef.current + 1);
       const preserved = currentItems.slice(0, keepCount);
       const preservedIds = preserved.map((p) => p.creatorId);
@@ -243,10 +273,20 @@ export const App: React.FC = () => {
         cameoApi.getFeed(userId, {
           limit: 15,
           excludeCreatorIds: preservedIds,
+          signal,
         }),
-        cameoApi.getPreferences(userId),
-        cameoApi.getCameos(userId),
+        cameoApi.getPreferences(userId, signal),
+        cameoApi.getCameos(userId, signal),
       ]);
+
+      if (
+        signal.aborted ||
+        expectedReqId !== requestSeqRef.current ||
+        backendModeRef.current !== "demo" ||
+        activeUserIdRef.current !== userId
+      ) {
+        return;
+      }
 
       setFeedItems([...preserved, ...unseenRes.items]);
       setFeedRevision(unseenRes.feedRevision);
@@ -255,11 +295,32 @@ export const App: React.FC = () => {
       setCameos(cameosRes.cameos);
 
       if (debugPanelAvailable) {
-        void fetchDebugSnapshotSafe(userId);
+        void fetchDebugSnapshotSafe(userId, signal, expectedReqId);
       }
     },
     [debugPanelAvailable, fetchDebugSnapshotSafe]
   );
+
+  const startDemoMutation = (): {
+    expectedReqId: number;
+    userId: string;
+    signal: AbortSignal;
+  } => {
+    mutationAbortRef.current?.abort();
+    const controller = new AbortController();
+    mutationAbortRef.current = controller;
+    return {
+      expectedReqId: requestSeqRef.current,
+      userId: activeUserIdRef.current,
+      signal: controller.signal,
+    };
+  };
+
+  const isDemoMutationStillCurrent = (expectedReqId: number, userId: string, signal: AbortSignal) =>
+    !signal.aborted &&
+    expectedReqId === requestSeqRef.current &&
+    backendModeRef.current === "demo" &&
+    activeUserIdRef.current === userId;
 
   const handleLike = async (item: FeedRecommendation) => {
     if (backendMode === "fastapi") {
@@ -270,18 +331,26 @@ export const App: React.FC = () => {
       return;
     }
 
+    const { expectedReqId, userId, signal } = startDemoMutation();
+    const itemsSnapshot = feedItems;
     setBusyCreatorId(item.creatorId);
     if (debugSnapshot) setPreviousDebugSnapshot(debugSnapshot);
 
     try {
-      const res = await cameoApi.likeVideo(activeUserId, item.post.id);
+      const res = await cameoApi.likeVideo(userId, item.post.id);
+      if (!isDemoMutationStillCurrent(expectedReqId, userId, signal)) return;
+
       setLikedCreatorIds((prev) => new Set(prev).add(item.creatorId));
       if (res.match) setMatchBanner(res.match);
-      await refreshUnseenPoolNonDisruptively(activeUserId, feedItems);
+      await refreshUnseenPoolNonDisruptively(userId, itemsSnapshot, expectedReqId, signal);
     } catch (err) {
-      console.error("Like failed:", err);
+      if ((err as Error).name !== "AbortError") {
+        console.error("Like failed:", err);
+      }
     } finally {
-      setBusyCreatorId(null);
+      if (isDemoMutationStillCurrent(expectedReqId, userId, signal)) {
+        setBusyCreatorId(null);
+      }
     }
   };
 
@@ -295,30 +364,49 @@ export const App: React.FC = () => {
       return;
     }
 
+    const { expectedReqId, userId, signal } = startDemoMutation();
+    const itemsSnapshot = feedItems;
     setBusyCreatorId(item.creatorId);
     if (debugSnapshot) setPreviousDebugSnapshot(debugSnapshot);
     try {
-      await cameoApi.withdrawLike(activeUserId, item.creatorId);
+      await cameoApi.withdrawLike(userId, item.creatorId);
+      if (!isDemoMutationStillCurrent(expectedReqId, userId, signal)) return;
+
       setLikedCreatorIds((prev) => {
         const next = new Set(prev);
         next.delete(item.creatorId);
         return next;
       });
-      await refreshUnseenPoolNonDisruptively(activeUserId, feedItems);
+      await refreshUnseenPoolNonDisruptively(userId, itemsSnapshot, expectedReqId, signal);
+    } catch (err) {
+      if ((err as Error).name !== "AbortError") {
+        console.error("Withdraw like failed:", err);
+      }
     } finally {
-      setBusyCreatorId(null);
+      if (isDemoMutationStillCurrent(expectedReqId, userId, signal)) {
+        setBusyCreatorId(null);
+      }
     }
   };
 
   const handleSaveCreator = async (item: FeedRecommendation) => {
     if (backendMode === "fastapi") return;
+    const { expectedReqId, userId, signal } = startDemoMutation();
+    const itemsSnapshot = feedItems;
     if (debugSnapshot) setPreviousDebugSnapshot(debugSnapshot);
-    await cameoApi.recordInteraction(activeUserId, {
-      targetCreatorId: item.creatorId,
-      videoId: item.post.id,
-      interactionType: "saved_creator",
-    });
-    await refreshUnseenPoolNonDisruptively(activeUserId, feedItems);
+    try {
+      await cameoApi.recordInteraction(userId, {
+        targetCreatorId: item.creatorId,
+        videoId: item.post.id,
+        interactionType: "saved_creator",
+      });
+      if (!isDemoMutationStillCurrent(expectedReqId, userId, signal)) return;
+      await refreshUnseenPoolNonDisruptively(userId, itemsSnapshot, expectedReqId, signal);
+    } catch (err) {
+      if ((err as Error).name !== "AbortError") {
+        console.error("Save creator failed:", err);
+      }
+    }
   };
 
   const handleNotInterested = async (item: FeedRecommendation) => {
@@ -326,33 +414,44 @@ export const App: React.FC = () => {
       setFeedItems((prev) => prev.filter((i) => i.creatorId !== item.creatorId));
       return;
     }
+    const { expectedReqId, userId, signal } = startDemoMutation();
     if (debugSnapshot) setPreviousDebugSnapshot(debugSnapshot);
-    await cameoApi.recordInteraction(activeUserId, {
-      targetCreatorId: item.creatorId,
-      videoId: item.post.id,
-      interactionType: "not_interested",
-    });
     const remaining = feedItems.filter((i) => i.creatorId !== item.creatorId);
     setFeedItems(remaining);
-    await refreshUnseenPoolNonDisruptively(activeUserId, remaining);
+
+    try {
+      await cameoApi.recordInteraction(userId, {
+        targetCreatorId: item.creatorId,
+        videoId: item.post.id,
+        interactionType: "not_interested",
+      });
+      if (!isDemoMutationStillCurrent(expectedReqId, userId, signal)) return;
+      await refreshUnseenPoolNonDisruptively(userId, remaining, expectedReqId, signal);
+    } catch (err) {
+      if ((err as Error).name !== "AbortError") {
+        console.error("Not interested failed:", err);
+      }
+    }
   };
 
   const handleOpenPortfolio = async (item: FeedRecommendation) => {
     setPortfolioItem(item);
     if (backendMode === "fastapi") return;
-    await cameoApi.recordInteraction(activeUserId, {
+    const userId = activeUserIdRef.current;
+    const expectedReqId = requestSeqRef.current;
+    await cameoApi.recordInteraction(userId, {
       targetCreatorId: item.creatorId,
       videoId: item.post.id,
       interactionType: "opened_portfolio",
     });
-    if (debugPanelAvailable) {
-      void fetchDebugSnapshotSafe(activeUserId);
+    if (debugPanelAvailable && backendModeRef.current === "demo" && expectedReqId === requestSeqRef.current) {
+      void fetchDebugSnapshotSafe(userId, undefined, expectedReqId);
     }
   };
 
   const handleCompletedPlayback = async (item: FeedRecommendation) => {
     if (backendMode === "fastapi") return;
-    await cameoApi.recordInteraction(activeUserId, {
+    await cameoApi.recordInteraction(activeUserIdRef.current, {
       targetCreatorId: item.creatorId,
       videoId: item.post.id,
       interactionType: "completed_playback",
@@ -360,18 +459,24 @@ export const App: React.FC = () => {
   };
 
   const handleRequestIntro = async (cameoId: string, note: string) => {
-    await cameoApi.requestIntroduction(activeUserId, cameoId, note);
-    const cameosRes = await cameoApi.getCameos(activeUserId);
+    const userId = activeUserIdRef.current;
+    const expectedReqId = requestSeqRef.current;
+    await cameoApi.requestIntroduction(userId, cameoId, note);
+    if (backendModeRef.current !== "demo" || expectedReqId !== requestSeqRef.current) return;
+    const cameosRes = await cameoApi.getCameos(userId);
+    if (backendModeRef.current !== "demo" || expectedReqId !== requestSeqRef.current) return;
     setCameos(cameosRes.cameos);
     if (debugPanelAvailable) {
-      void fetchDebugSnapshotSafe(activeUserId);
+      void fetchDebugSnapshotSafe(userId, undefined, expectedReqId);
     }
   };
 
   const handleResetPreferences = async () => {
     if (debugSnapshot) setPreviousDebugSnapshot(debugSnapshot);
     await cameoApi.resetPreferences(activeUserId);
-    await loadDemoState(activeUserId);
+    if (backendModeRef.current === "demo") {
+      await loadDemoState(activeUserId);
+    }
   };
 
   const handleSaveDemoIntent = async (
@@ -382,17 +487,21 @@ export const App: React.FC = () => {
       collaborationIntentText,
       desiredCapabilities,
     });
-    await loadDemoState(activeUserId);
+    if (backendModeRef.current === "demo") {
+      await loadDemoState(activeUserId);
+    }
   };
 
   const handleSaveFastApiProfile = async (patch: FastApiProfileUpdate) => {
     const updated = await cameoApi.updateFastApiProfile(patch);
+    if (backendModeRef.current !== "fastapi") return;
     setFastApiProfile(updated);
     await loadFastApiState(filterRoles, filterStyles);
   };
 
   const handleLogoutFastApi = async () => {
     await cameoApi.logoutFastApi();
+    if (backendModeRef.current !== "fastapi") return;
     setFastApiAuthenticated(false);
     setFastApiProfile(null);
     await loadFastApiState(filterRoles, filterStyles);
@@ -404,7 +513,7 @@ export const App: React.FC = () => {
 
   return (
     <div className="app-shell">
-      {/* Responsive Minimal Cinematic Top Bar */}
+      {/* Compact Phone-Width Top Bar */}
       <header className="top-bar">
         <div className="wordmark">
           <span>cameo.</span>
@@ -413,41 +522,14 @@ export const App: React.FC = () => {
           </span>
         </div>
 
-        <nav className="nav-tabs" aria-label="Primary Navigation">
-          <button
-            type="button"
-            className={`nav-tab ${tab === "feed" ? "active" : ""}`}
-            onClick={() => setTab("feed")}
-          >
-            <Film size={15} />
-            Feed
-          </button>
-          <button
-            type="button"
-            className={`nav-tab ${tab === "cameos" ? "active" : ""}`}
-            onClick={() => setTab("cameos")}
-          >
-            <Sparkles size={15} />
-            Cameos
-            {cameos.length > 0 && <span className="nav-badge">{cameos.length}</span>}
-          </button>
-          <button
-            type="button"
-            className={`nav-tab ${tab === "profile" ? "active" : ""}`}
-            onClick={() => setTab("profile")}
-          >
-            <Dna size={15} />
-            {backendMode === "fastapi" ? "Profile" : "DNA"}
-          </button>
-        </nav>
-
         <div className="top-controls">
-          {/* Backend Mode Switcher (Demo TS Engine vs Real FastAPI Backend) */}
           <div className="mode-pill-group" role="group" aria-label="Backend mode">
             <button
               type="button"
               className={`mode-pill ${backendMode === "demo" ? "active" : ""}`}
               onClick={() => {
+                mutationAbortRef.current?.abort();
+                setMatchBanner(null);
                 setStatusNotice(null);
                 setBackendMode("demo");
               }}
@@ -459,6 +541,8 @@ export const App: React.FC = () => {
               type="button"
               className={`mode-pill ${backendMode === "fastapi" ? "active" : ""}`}
               onClick={() => {
+                mutationAbortRef.current?.abort();
+                setMatchBanner(null);
                 setStatusNotice(null);
                 setIntelOpen(false);
                 setBackendMode("fastapi");
@@ -477,6 +561,7 @@ export const App: React.FC = () => {
                 id="demo-account-select"
                 value={activeUserId}
                 onChange={(e) => {
+                  mutationAbortRef.current?.abort();
                   setMatchBanner(null);
                   setActiveUserId(e.target.value);
                 }}
@@ -499,8 +584,7 @@ export const App: React.FC = () => {
           ) : (
             <a href={getInstagramSignInUrl()} className="btn btn-primary">
               <LogIn size={13} />
-              <span className="btn-label-full">Sign in with Instagram</span>
-              <span className="btn-label-short">Sign in</span>
+              <span>Sign in</span>
             </a>
           )}
 
@@ -510,9 +594,9 @@ export const App: React.FC = () => {
               className={`btn ${intelOpen ? "btn-primary" : ""}`}
               onClick={() => setIntelOpen((v) => !v)}
               aria-label="Toggle CAMEO Intelligence panel"
+              title="CAMEO Intelligence"
             >
               <Cpu size={14} />
-              <span className="btn-label-full">Intelligence</span>
             </button>
           )}
         </div>
@@ -524,7 +608,7 @@ export const App: React.FC = () => {
           <span className="mono-metric" style={{ color: "var(--text-secondary)", fontSize: "0.7rem" }}>
             FILTERS:
           </span>
-          <div className="chip-picker">
+          <div className="chip-picker chip-picker-scroll">
             {catalog.roles.map((r) => (
               <button
                 key={r.slug}
@@ -566,7 +650,7 @@ export const App: React.FC = () => {
         </div>
       )}
 
-      {/* Main Stage + Optional CAMEO Intelligence Developer Panel */}
+      {/* Main Stage inside centered 430px phone frame */}
       <div className="workspace-body">
         <main className="main-stage">
           {tab === "feed" && (
@@ -615,16 +699,52 @@ export const App: React.FC = () => {
             />
           )}
         </main>
-
-        {backendMode === "demo" && debugPanelAvailable && intelOpen && (
-          <IntelligencePanel
-            snapshot={debugSnapshot}
-            previousSnapshot={previousDebugSnapshot}
-            onRefresh={() => void fetchDebugSnapshotSafe(activeUserId)}
-            onClose={() => setIntelOpen(false)}
-          />
-        )}
       </div>
+
+      {/* Persistent Phone-Width Bottom Navigation */}
+      <nav className="bottom-nav" aria-label="Primary Navigation">
+        <button
+          type="button"
+          className={`bottom-nav-item ${tab === "feed" ? "active" : ""}`}
+          onClick={() => setTab("feed")}
+        >
+          <Film size={18} />
+          <span>Feed</span>
+        </button>
+        <button
+          type="button"
+          className={`bottom-nav-item ${tab === "cameos" ? "active" : ""}`}
+          onClick={() => setTab("cameos")}
+        >
+          <div style={{ position: "relative", display: "inline-flex" }}>
+            <Sparkles size={18} />
+            {cameos.length > 0 && (
+              <span className="nav-badge" style={{ marginLeft: 4 }}>
+                {cameos.length}
+              </span>
+            )}
+          </div>
+          <span>Cameos</span>
+        </button>
+        <button
+          type="button"
+          className={`bottom-nav-item ${tab === "profile" ? "active" : ""}`}
+          onClick={() => setTab("profile")}
+        >
+          <Dna size={18} />
+          <span>{backendMode === "fastapi" ? "Profile" : "Creative DNA"}</span>
+        </button>
+      </nav>
+
+      {/* Optional CAMEO Intelligence Developer Overlay Drawer */}
+      {backendMode === "demo" && debugPanelAvailable && intelOpen && (
+        <IntelligencePanel
+          snapshot={debugSnapshot}
+          previousSnapshot={previousDebugSnapshot}
+          onRefresh={() => void fetchDebugSnapshotSafe(activeUserId)}
+          onClose={() => setIntelOpen(false)}
+        />
+      )}
 
       {/* Creator Portfolio Modal */}
       {portfolioItem && (

@@ -82,8 +82,21 @@ export function getFastApiBaseUrl(): string {
   return "/fastapi";
 }
 
+/**
+ * OAuth & session endpoints (`/auth/instagram/start`, `/auth/instagram/callback`, `/auth/logout`)
+ * must live at `/auth/*` (not `/fastapi/auth/*`) when same-site proxied so the backend's
+ * `path="/auth/instagram"` state cookie is sent on the documented `/auth/instagram/callback` URI.
+ */
+export function getFastApiAuthRoot(): string {
+  const configured = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.trim();
+  if (configured) {
+    return configured.replace(/\/$/, "");
+  }
+  return "";
+}
+
 export function getInstagramSignInUrl(): string {
-  return `${getFastApiBaseUrl()}/auth/instagram/start`;
+  return `${getFastApiAuthRoot()}/auth/instagram/start`;
 }
 
 async function demoFetch<T>(
@@ -191,7 +204,19 @@ export const cameoApi = {
   },
 
   async logoutFastApi(bearerToken?: string | null): Promise<void> {
-    await fastApiFetch<void>("/auth/logout", bearerToken, { method: "POST" });
+    const headers: Record<string, string> = {};
+    if (bearerToken) {
+      headers["Authorization"] = `Bearer ${bearerToken}`;
+    }
+    const res = await fetch(`${getFastApiAuthRoot()}/auth/logout`, {
+      method: "POST",
+      credentials: "include",
+      headers,
+    });
+    if (!res.ok && res.status !== 204) {
+      const body = await res.json().catch(() => ({}));
+      throw new Error(body.detail || `Logout failed (${res.status})`);
+    }
   },
 
   async getFastApiProfile(

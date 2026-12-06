@@ -23,8 +23,8 @@
 html,
 body,
 #root {
-  height: 100%;
-  background: var(--bg);
+  height: 100dvh;
+  background: #050505;
   color: var(--text-primary);
   font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
@@ -39,125 +39,100 @@ textarea {
   color: inherit;
 }
 
-/* App Shell */
+/* Centered 430px Phone-Width App Shell (100dvh) */
 .app-shell {
+  width: 100%;
+  max-width: 430px;
+  height: 100dvh;
+  margin: 0 auto;
   display: flex;
   flex-direction: column;
-  height: 100vh;
   overflow: hidden;
   background: var(--bg);
+  border-left: 1px solid var(--border);
+  border-right: 1px solid var(--border);
+  position: relative;
+}
+
+@media (max-width: 430px) {
+  .app-shell {
+    border-left: none;
+    border-right: none;
+  }
 }
 
 .top-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 10px 14px;
-  min-height: 58px;
-  padding: 8px 20px;
+  flex-wrap: nowrap;
+  gap: 8px;
+  min-height: 52px;
+  padding: 8px 12px;
   border-bottom: 1px solid var(--border);
   background: rgba(8, 8, 8, 0.94);
   backdrop-filter: blur(12px);
   z-index: 30;
   flex-shrink: 0;
   width: 100%;
-  max-width: 100vw;
 }
 
 .wordmark {
-  font-size: 1.25rem;
+  font-size: 1.08rem;
   font-weight: 600;
   letter-spacing: -0.04em;
   color: var(--text-primary);
   display: flex;
   align-items: baseline;
-  gap: 10px;
+  gap: 6px;
+  flex-shrink: 0;
 }
 
 .wordmark-tag {
   font-family: var(--font-mono);
-  font-size: 0.68rem;
+  font-size: 0.62rem;
   color: var(--text-secondary);
   letter-spacing: 0.04em;
   text-transform: uppercase;
   border: 1px solid var(--border);
-  padding: 2px 6px;
-  border-radius: 3px;
-}
-
-.nav-tabs {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.nav-tab {
-  background: transparent;
-  border: 1px solid transparent;
-  color: var(--text-secondary);
-  padding: 6px 12px;
-  border-radius: 6px;
-  font-size: 0.85rem;
-  font-weight: 500;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  transition: color 0.15s ease, background 0.15s ease, border-color 0.15s ease;
-}
-
-.nav-tab:hover {
-  color: var(--text-primary);
-  background: var(--surface);
-}
-
-.nav-tab.active {
-  color: var(--text-primary);
-  background: var(--surface-elevated);
-  border-color: var(--border);
-}
-
-.nav-badge {
-  font-family: var(--font-mono);
-  font-size: 0.7rem;
-  background: var(--text-primary);
-  color: var(--accent-inv);
   padding: 1px 5px;
-  border-radius: 999px;
-  font-weight: 600;
+  border-radius: 3px;
 }
 
 .top-controls {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 6px;
+  min-width: 0;
+  justify-content: flex-end;
 }
 
 .account-switcher {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 4px;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 6px;
-  padding: 4px 10px;
+  padding: 3px 6px;
+  min-width: 0;
+  max-width: 132px;
 }
 
 .account-switcher label {
-  font-family: var(--font-mono);
-  font-size: 0.7rem;
-  color: var(--text-secondary);
-  text-transform: uppercase;
+  display: none;
 }
 
 .account-switcher select {
   background: transparent;
   border: none;
-  font-size: 0.82rem;
+  font-size: 0.75rem;
   color: var(--text-primary);
   outline: none;
   cursor: pointer;
+  width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .account-switcher select option {
@@ -169,16 +144,18 @@ textarea {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  padding: 7px 13px;
+  gap: 5px;
+  padding: 6px 10px;
   border-radius: 6px;
-  font-size: 0.82rem;
+  font-size: 0.78rem;
   font-weight: 500;
   border: 1px solid var(--border);
   background: var(--surface);
   color: var(--text-primary);
   cursor: pointer;
   transition: all 0.15s ease;
+  text-decoration: none;
+  white-space: nowrap;
 }
 
 .btn:hover:not(:disabled) {
@@ -229,27 +206,72 @@ textarea {
   position: relative;
 }
 
+/* Persistent Bottom Navigation */
+.bottom-nav {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  height: 58px;
+  border-top: 1px solid var(--border);
+  background: rgba(8, 8, 8, 0.96);
+  backdrop-filter: blur(12px);
+  flex-shrink: 0;
+  z-index: 30;
+}
+
+.bottom-nav-item {
+  background: transparent;
+  border: none;
+  color: var(--text-secondary);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  font-size: 0.7rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: color 0.15s ease, background 0.15s ease;
+}
+
+.bottom-nav-item:hover {
+  color: var(--text-primary);
+  background: var(--surface);
+}
+
+.bottom-nav-item.active {
+  color: var(--text-primary);
+}
+
+.nav-badge {
+  font-family: var(--font-mono);
+  font-size: 0.64rem;
+  background: var(--text-primary);
+  color: var(--accent-inv);
+  padding: 0 5px;
+  border-radius: 999px;
+  font-weight: 600;
+}
+
 /* Vertical Snap-Scroll Feed */
 .feed-viewport {
-  height: calc(100vh - 58px);
+  height: 100%;
   overflow-y: auto;
   scroll-snap-type: y mandatory;
   scroll-behavior: smooth;
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: 20px 16px 48px;
-  gap: 28px;
+  padding: 12px 12px 28px;
+  gap: 20px;
 }
 
 .feed-header-strip {
   width: 100%;
-  max-width: 440px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   font-family: var(--font-mono);
-  font-size: 0.72rem;
+  font-size: 0.68rem;
   color: var(--text-secondary);
   padding: 0 2px;
   flex-shrink: 0;
@@ -258,8 +280,7 @@ textarea {
 .feed-card {
   scroll-snap-align: center;
   width: 100%;
-  max-width: 440px;
-  min-height: min(740px, calc(100vh - 120px));
+  min-height: min(640px, calc(100dvh - 150px));
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 12px;
@@ -278,20 +299,13 @@ textarea {
 .video-stage {
   position: relative;
   flex: 1;
-  min-height: 410px;
+  min-height: 350px;
   background: radial-gradient(circle at 30% 20%, #1a1a1a 0%, #0b0b0b 65%, #060606 100%);
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  padding: 16px;
+  padding: 14px;
   overflow: hidden;
-}
-
-.video-stage-backdrop {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  opacity: 0.35;
 }
 
 .video-embed-frame {
@@ -318,7 +332,7 @@ textarea {
   align-items: center;
   gap: 6px;
   font-family: var(--font-mono);
-  font-size: 0.68rem;
+  font-size: 0.66rem;
   text-transform: uppercase;
   letter-spacing: 0.05em;
   color: var(--text-primary);
@@ -331,7 +345,7 @@ textarea {
 
 .discovery-pill {
   font-family: var(--font-mono);
-  font-size: 0.66rem;
+  font-size: 0.64rem;
   text-transform: uppercase;
   letter-spacing: 0.05em;
   color: var(--text-secondary);
@@ -349,12 +363,12 @@ textarea {
   align-items: center;
   justify-content: center;
   text-align: center;
-  gap: 14px;
-  padding: 24px 12px;
+  gap: 12px;
+  padding: 18px 10px;
 }
 
 .video-caption-excerpt {
-  font-size: 0.92rem;
+  font-size: 0.88rem;
   line-height: 1.5;
   color: var(--text-primary);
   max-width: 340px;
@@ -365,12 +379,12 @@ textarea {
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
-  gap: 6px;
+  gap: 5px;
 }
 
 .tag-chip {
   font-family: var(--font-mono);
-  font-size: 0.68rem;
+  font-size: 0.66rem;
   color: var(--text-secondary);
   border: 1px solid var(--border);
   background: rgba(16, 16, 16, 0.85);
@@ -389,7 +403,7 @@ textarea {
 
 .embed-action-link {
   font-family: var(--font-mono);
-  font-size: 0.7rem;
+  font-size: 0.68rem;
   color: var(--text-secondary);
   background: rgba(8, 8, 8, 0.8);
   border: 1px solid var(--border);
@@ -409,19 +423,19 @@ textarea {
 
 /* Feed Card Footer */
 .feed-card-footer {
-  padding: 16px 18px 18px;
+  padding: 14px 14px 16px;
   border-top: 1px solid var(--border);
   background: var(--surface);
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
 }
 
 .creator-row {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 12px;
+  gap: 10px;
 }
 
 .creator-identity-block {
@@ -434,23 +448,24 @@ textarea {
 .creator-name-line {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
+  flex-wrap: wrap;
 }
 
 .creator-display-name {
-  font-size: 1rem;
+  font-size: 0.96rem;
   font-weight: 600;
   letter-spacing: -0.02em;
 }
 
 .creator-username {
   font-family: var(--font-mono);
-  font-size: 0.78rem;
+  font-size: 0.74rem;
   color: var(--text-secondary);
 }
 
 .mutual-line {
-  font-size: 0.8rem;
+  font-size: 0.78rem;
   color: var(--text-secondary);
   display: flex;
   align-items: center;
@@ -472,13 +487,13 @@ textarea {
 .cameo-like-btn {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  padding: 9px 16px;
+  gap: 7px;
+  padding: 8px 14px;
   border-radius: 6px;
   border: 1px solid var(--border-strong);
   background: var(--surface-elevated);
   color: var(--text-primary);
-  font-size: 0.84rem;
+  font-size: 0.82rem;
   font-weight: 500;
   cursor: pointer;
   transition: all 0.18s ease;
@@ -498,7 +513,7 @@ textarea {
 
 .reason-box {
   border-top: 1px solid var(--border);
-  padding-top: 10px;
+  padding-top: 9px;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -508,7 +523,7 @@ textarea {
   background: transparent;
   border: none;
   color: var(--text-secondary);
-  font-size: 0.78rem;
+  font-size: 0.76rem;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -522,48 +537,50 @@ textarea {
 }
 
 .reason-text {
-  font-size: 0.82rem;
+  font-size: 0.8rem;
   line-height: 1.45;
   color: var(--text-primary);
   background: var(--surface-elevated);
   border: 1px solid var(--border);
   border-radius: 6px;
-  padding: 9px 11px;
+  padding: 8px 10px;
 }
 
 /* Match Banner Toast */
 .match-toast {
-  position: fixed;
-  bottom: 24px;
-  left: 50%;
-  transform: translateX(-50%);
+  position: absolute;
+  bottom: 70px;
+  left: 12px;
+  right: 12px;
   background: var(--text-primary);
   color: var(--accent-inv);
-  padding: 12px 18px;
+  padding: 12px 14px;
   border-radius: 8px;
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 10px;
   z-index: 60;
   box-shadow: 0 12px 36px rgba(0, 0, 0, 0.65);
-  max-width: 520px;
 }
 
-/* CAMEO Intelligence Side Panel */
+/* CAMEO Intelligence Developer Overlay Drawer */
 .intelligence-panel {
-  width: 500px;
-  max-width: 48vw;
-  height: 100%;
+  position: fixed;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  width: min(430px, 100vw);
   border-left: 1px solid var(--border);
   background: #0a0a0a;
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  flex-shrink: 0;
+  z-index: 55;
+  box-shadow: -12px 0 36px rgba(0, 0, 0, 0.75);
 }
 
 .intel-header {
-  padding: 14px 18px;
+  padding: 14px 16px;
   border-bottom: 1px solid var(--border);
   display: flex;
   align-items: center;
@@ -573,7 +590,7 @@ textarea {
 
 .intel-title {
   font-family: var(--font-mono);
-  font-size: 0.78rem;
+  font-size: 0.76rem;
   text-transform: uppercase;
   letter-spacing: 0.08em;
   display: flex;
@@ -584,7 +601,7 @@ textarea {
 .intel-subtabs {
   display: flex;
   border-bottom: 1px solid var(--border);
-  padding: 0 12px;
+  padding: 0 10px;
   gap: 4px;
 }
 
@@ -594,8 +611,8 @@ textarea {
   border-bottom: 2px solid transparent;
   color: var(--text-secondary);
   font-family: var(--font-mono);
-  font-size: 0.72rem;
-  padding: 10px 10px;
+  font-size: 0.7rem;
+  padding: 10px 8px;
   cursor: pointer;
 }
 
@@ -607,10 +624,10 @@ textarea {
 .intel-body {
   flex: 1;
   overflow-y: auto;
-  padding: 16px 18px 28px;
+  padding: 14px 16px 28px;
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 16px;
 }
 
 .intel-section {
@@ -621,7 +638,7 @@ textarea {
 
 .intel-section-title {
   font-family: var(--font-mono);
-  font-size: 0.7rem;
+  font-size: 0.68rem;
   text-transform: uppercase;
   letter-spacing: 0.07em;
   color: var(--text-secondary);
@@ -655,7 +672,7 @@ textarea {
 
 .mono-metric {
   font-family: var(--font-mono);
-  font-size: 0.76rem;
+  font-size: 0.74rem;
 }
 
 .score-grid {
@@ -668,7 +685,7 @@ textarea {
   background: var(--surface-elevated);
   border: 1px solid var(--border);
   border-radius: 4px;
-  padding: 5px 7px;
+  padding: 5px 6px;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -676,23 +693,23 @@ textarea {
 
 .score-cell-label {
   font-family: var(--font-mono);
-  font-size: 0.62rem;
+  font-size: 0.6rem;
   color: var(--text-secondary);
   text-transform: uppercase;
 }
 
 .score-cell-val {
   font-family: var(--font-mono);
-  font-size: 0.75rem;
+  font-size: 0.72rem;
   color: var(--text-primary);
 }
 
 .affinity-bar-row {
   display: grid;
-  grid-template-columns: 112px 1fr 44px;
+  grid-template-columns: 104px 1fr 40px;
   align-items: center;
-  gap: 10px;
-  font-size: 0.76rem;
+  gap: 8px;
+  font-size: 0.74rem;
 }
 
 .affinity-bar-track {
@@ -711,7 +728,7 @@ textarea {
 
 .event-log-item {
   font-family: var(--font-mono);
-  font-size: 0.7rem;
+  font-size: 0.68rem;
   padding: 8px 10px;
   border: 1px solid var(--border);
   background: var(--surface);
@@ -729,65 +746,62 @@ textarea {
 
 /* Cameos & Profile Pages */
 .page-container {
-  max-width: 860px;
-  margin: 0 auto;
-  padding: 28px 24px 64px;
+  padding: 18px 14px 36px;
   display: flex;
   flex-direction: column;
-  gap: 24px;
+  gap: 18px;
 }
 
 .page-heading {
   display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 16px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
   border-bottom: 1px solid var(--border);
-  padding-bottom: 16px;
+  padding-bottom: 14px;
 }
 
 .page-heading h1 {
-  font-size: 1.5rem;
+  font-size: 1.28rem;
   font-weight: 600;
   letter-spacing: -0.03em;
 }
 
 .page-heading p {
-  font-size: 0.88rem;
+  font-size: 0.82rem;
   color: var(--text-secondary);
-  margin-top: 4px;
+  margin-top: 3px;
 }
 
 .cameo-match-card {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 10px;
-  padding: 20px;
+  padding: 14px;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 14px;
 }
 
 .cameo-refs-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
-  gap: 12px;
+  grid-template-columns: 1fr;
+  gap: 10px;
 }
 
 .ref-box {
   background: var(--surface-elevated);
   border: 1px solid var(--border);
   border-radius: 6px;
-  padding: 12px;
+  padding: 10px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 5px;
 }
 
 .empty-state {
-  max-width: 440px;
-  margin: 64px auto;
-  padding: 32px 24px;
+  margin: 40px 14px;
+  padding: 28px 18px;
   border: 1px solid var(--border);
   border-radius: 10px;
   background: var(--surface);
@@ -800,8 +814,8 @@ textarea {
 
 .dna-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-  gap: 16px;
+  grid-template-columns: 1fr;
+  gap: 14px;
 }
 
 .modal-overlay {
@@ -811,21 +825,21 @@ textarea {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 20px;
+  padding: 16px;
   z-index: 70;
 }
 
 .modal-card {
   width: 100%;
-  max-width: 500px;
+  max-width: 400px;
   background: var(--surface);
   border: 1px solid var(--border-strong);
   border-radius: 10px;
-  padding: 22px;
+  padding: 18px;
   display: flex;
   flex-direction: column;
   gap: 14px;
-  max-height: 85vh;
+  max-height: 85dvh;
   overflow-y: auto;
 }
 
@@ -837,6 +851,7 @@ textarea {
   border-radius: 6px;
   padding: 2px;
   gap: 2px;
+  flex-shrink: 0;
 }
 
 .mode-pill {
@@ -844,12 +859,12 @@ textarea {
   border: none;
   color: var(--text-secondary);
   font-family: var(--font-mono);
-  font-size: 0.7rem;
-  padding: 4px 9px;
+  font-size: 0.68rem;
+  padding: 4px 7px;
   border-radius: 4px;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   cursor: pointer;
   transition: all 0.15s ease;
 }
@@ -863,8 +878,8 @@ textarea {
 .catalog-filter-bar {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 10px 24px;
+  gap: 8px;
+  padding: 8px 12px;
   border-bottom: 1px solid var(--border);
   background: var(--surface);
   overflow-x: auto;
@@ -877,17 +892,22 @@ textarea {
   gap: 6px;
 }
 
+.chip-picker-scroll {
+  flex-wrap: nowrap;
+}
+
 .picker-chip {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 5px 10px;
+  padding: 4px 9px;
   border-radius: 4px;
   border: 1px solid var(--border);
   background: var(--surface-elevated);
   color: var(--text-secondary);
-  font-size: 0.76rem;
+  font-size: 0.74rem;
   cursor: pointer;
+  white-space: nowrap;
   transition: all 0.15s ease;
 }
 
@@ -908,8 +928,8 @@ textarea {
   background: var(--surface-elevated);
   border: 1px solid var(--border);
   border-radius: 6px;
-  padding: 9px 12px;
-  font-size: 0.85rem;
+  padding: 9px 11px;
+  font-size: 0.84rem;
   color: var(--text-primary);
   outline: none;
   resize: vertical;
@@ -923,111 +943,21 @@ textarea {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 8px 24px;
+  gap: 10px;
+  padding: 7px 12px;
   background: #141414;
   border-bottom: 1px solid var(--border);
   font-family: var(--font-mono);
-  font-size: 0.74rem;
+  font-size: 0.7rem;
   color: var(--text-secondary);
   flex-shrink: 0;
 }
 
-.btn-label-short {
-  display: none;
-}
-
-.feed-viewport {
-  height: 100%;
-}
-
-@media (max-width: 980px) {
-  .intelligence-panel {
-    position: fixed;
-    right: 0;
-    top: 0;
-    bottom: 0;
-    width: 100%;
-    max-width: 440px;
-    z-index: 50;
-  }
-}
-
-@media (max-width: 720px) {
-  .top-bar {
-    padding: 8px 12px;
-    gap: 8px;
-  }
-
-  .wordmark {
-    font-size: 1.1rem;
-    gap: 6px;
-  }
-
+@media (max-width: 360px) {
   .wordmark-tag {
     display: none;
   }
-
-  .top-controls {
-    gap: 6px;
-    margin-left: auto;
-    max-width: 100%;
-    flex-wrap: wrap;
-    justify-content: flex-end;
-  }
-
-  .nav-tabs {
-    order: 3;
-    width: 100%;
-    justify-content: space-between;
-    border-top: 1px solid var(--border);
-    padding-top: 6px;
-    gap: 4px;
-  }
-
-  .nav-tab {
-    flex: 1;
-    justify-content: center;
-    padding: 6px 8px;
-    font-size: 0.78rem;
-  }
-
   .account-switcher {
-    padding: 3px 6px;
-    gap: 4px;
-    max-width: 145px;
-  }
-
-  .account-switcher label {
-    display: none;
-  }
-
-  .account-switcher select {
-    max-width: 130px;
-    font-size: 0.75rem;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-
-  .btn {
-    padding: 6px 9px;
-    font-size: 0.76rem;
-  }
-
-  .btn-label-full {
-    display: none;
-  }
-
-  .btn-label-short {
-    display: inline;
-  }
-
-  .catalog-filter-bar {
-    padding: 8px 12px;
-  }
-
-  .status-banner {
-    padding: 8px 12px;
+    max-width: 98px;
   }
 }
-

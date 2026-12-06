@@ -14,20 +14,17 @@ export default defineConfig({
         target: "http://localhost:3001",
         changeOrigin: true,
       },
-      // Direct OAuth routes so Instagram state cookie path (/auth/instagram) matches natively
-      "/auth/instagram": {
+      // Direct OAuth routes at root (/auth/instagram/start, /auth/instagram/callback, /auth/logout)
+      // so the backend's `path="/auth/instagram"` state cookie matches the documented callback URI.
+      "/auth": {
         target: FASTAPI_TARGET,
         changeOrigin: true,
       },
-      // Real `chantalzhang/cameo` Python FastAPI backend proxied under /fastapi/*
-      // Rewrites Set-Cookie path so /auth/instagram state cookie is sent on /fastapi/auth/instagram/callback
+      // Real `chantalzhang/cameo` Python FastAPI backend proxied under /fastapi/* for JSON APIs
       "/fastapi": {
         target: FASTAPI_TARGET,
         changeOrigin: true,
         rewrite: (p) => p.replace(/^\/fastapi/, ""),
-        cookiePathRewrite: {
-          "/auth/instagram": "/fastapi/auth/instagram",
-        },
       },
     },
   },
