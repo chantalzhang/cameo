@@ -1,0 +1,73 @@
+export type Platform = 'tiktok' | 'instagram'
+
+export interface Creator {
+  id: string
+  name: string
+  handle: string
+  avatar: string
+  bio: string
+  disciplines: string[]
+  platforms: Platform[]
+  mutualIds: string[]
+  interests: string[]
+  portfolioIds: string[]
+}
+
+export interface Acquaintance {
+  id: string
+  name: string
+  handle: string
+}
+
+export interface FeedVideo {
+  id: string
+  creatorId: string
+  mutualId: string
+  platform: Platform
+  videoUrl: string
+  poster: string
+  sourceUrl?: string
+  caption: string
+  category: string
+}
+
+export interface Message {
+  id: string
+  sender: 'you' | 'creator' | 'mutual'
+  text: string
+  timestamp: string
+}
+
+export interface TrailerConcept {
+  id: string
+  title: string
+  synopsis: string
+  poster: string
+  storyboard: { image: string; caption: string }[]
+  roles: string[]
+  durationSeconds: number
+  videoUrl?: string
+}
+
+export type TrailerJob =
+  | { status: 'idle' }
+  | { status: 'generating'; readyAt: number; jobId: string }
+  | { status: 'completed'; result?: TrailerConcept }
+  | { status: 'failed'; message: string }
+
+export interface Cameo {
+  id: string
+  creatorId: string
+  mutualId: string
+  matchedAt: string
+  introductionStatus: 'new' | 'pending' | 'introduced'
+  introductionReadyAt?: number
+  messages: Message[]
+  concept: TrailerConcept
+  trailer: TrailerJob
+  trailerWatched?: boolean
+}
+
+export interface DemoSession {
+  platform: Platform
+}
