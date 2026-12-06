@@ -45,6 +45,8 @@ for (const scenario of [
       return
     }
     await expect(badge).toHaveCount(1)
+    await expect(badge).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
+    await expect(badge).toHaveCSS('border-top-width', '0px')
     await expect(badge).toHaveAccessibleName(`Suggested collaboration niche: ${scenario.expected}`)
     await expect(badge.locator('.feed-match-niche-value')).toHaveText(scenario.expected)
     const bounds = await badge.boundingBox()
