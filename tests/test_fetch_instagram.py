@@ -32,7 +32,46 @@ class FetchTests(unittest.TestCase):
                 "profile_url": "https://www.instagram.com/demo/",
             },
             "caption": "Garment making",
+            "hashtags": [], "mentions": [], "published_at": None,
+            "duration_seconds": None, "transcript": None,
         }])
+
+    def test_enriched_metadata(self):
+        post = normalize_reels([{
+            **REEL, "hashtags": ["fashiondesign"], "mentions": ["demo_model"],
+            "timestamp": "2026-12-01T12:00:00.000Z", "videoDuration": 12.5,
+        }])[0]
+        self.assertEqual(post["hashtags"], ["fashiondesign"])
+        self.assertEqual(post["mentions"], ["demo_model"])
+        self.assertEqual(post["published_at"], "2026-12-01T12:00:00.000Z")
+        self.assertEqual(post["duration_seconds"], 12.5)
+
+    def test_null_optional_metadata(self):
+        post = normalize_reels([{
+            **REEL, "hashtags": None, "mentions": None, "timestamp": None,
+            "videoDuration": 0, "transcript": None,
+        }])[0]
+        self.assertEqual(post["hashtags"], [])
+        self.assertEqual(post["mentions"], [])
+        self.assertIsNone(post["published_at"])
+        self.assertEqual(post["duration_seconds"], 0)
+        self.assertIsNone(post["transcript"])
+
+    @patch("scripts.fetch_instagram.urlopen")
+    def test_transcript_flag_and_unavailable_transcripts(self, urlopen):
+        for transcript in ("I make sculptural clothing.", None):
+            with self.subTest(transcript=transcript), tempfile.TemporaryDirectory() as directory:
+                item = {**REEL, "transcript": transcript}
+                urlopen.return_value.__enter__.return_value = io.StringIO(json.dumps([item]))
+                output = Path(directory) / "reels.json"
+                with patch.dict(os.environ, {"APIFY_TOKEN": "test-token"}):
+                    with contextlib.redirect_stdout(io.StringIO()):
+                        self.assertEqual(main(["demo", "--transcript", "--output", str(output)]), 0)
+                self.assertEqual(json.loads(output.read_text())[0]["transcript"], transcript)
+                request = json.loads(urlopen.call_args.args[0].data)
+                self.assertTrue(request["includeTranscript"])
+                self.assertFalse(request["includeDownloadedVideo"])
+                self.assertFalse(request["includeSharesCount"])
 
     def test_rejects_empty_or_invalid_datasets(self):
         for items in ([], {}, [None], [{"error": "private_profile"}], [{}]):

@@ -54,16 +54,21 @@ def normalize_reels(items):
                 "profile_url": f"https://www.instagram.com/{username}/",
             },
             "caption": item.get("caption") or "",
+            "hashtags": item.get("hashtags") or [],
+            "mentions": item.get("mentions") or [],
+            "published_at": item.get("timestamp"),
+            "duration_seconds": item.get("videoDuration"),
+            "transcript": item.get("transcript"),
         }
     return list(posts.values())
 
 
-def fetch_reels(username, limit, token):
+def fetch_reels(username, limit, token, *, include_transcript=False):
     request = Request(
         ACTOR_URL,
         data=json.dumps({
             "username": [username], "resultsLimit": limit,
-            "includeSharesCount": False, "includeTranscript": False,
+            "includeSharesCount": False, "includeTranscript": include_transcript,
             "includeDownloadedVideo": False,
         }).encode(),
         headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
@@ -77,6 +82,8 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("profile", help="Public Instagram profile URL or username")
     parser.add_argument("--limit", type=int, default=3)
+    parser.add_argument("--transcript", action="store_true",
+                        help="Request audio transcripts (paid Apify add-on; may be unavailable).")
     parser.add_argument("--output", type=Path, default=Path("data/instagram-reels.json"))
     args = parser.parse_args(argv)
     try:
@@ -90,7 +97,7 @@ def main(argv=None):
         parser.error("Set APIFY_TOKEN in your environment.")
 
     try:
-        posts = fetch_reels(username, args.limit, token)
+        posts = fetch_reels(username, args.limit, token, include_transcript=args.transcript)
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_text(json.dumps(posts, indent=2) + "\n", encoding="utf-8")
     except (URLError, OSError, ValueError) as exc:
