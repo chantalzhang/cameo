@@ -1,3 +1,27 @@
 # CAMEO
 
-placehodler
+## Preview saved Reels
+
+Requires Python 3.13 and JSON from `scripts/fetch_instagram.py`.
+
+```sh
+python3 scripts/preview_reels.py
+```
+
+Open http://127.0.0.1:8001 on your computer. The tool embeds the saved Reels using Instagram's official player and provides links for unavailable posts. It only serves a generated page from a temporary directory, not your project, JSON files, or `.env`. It makes no Apify calls.
+
+To use a different file or port:
+
+```sh
+python3 scripts/preview_reels.py path/to/reels.json --port 8002
+```
+
+For phone testing, install [cloudflared](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/), keep the preview running, and run this in another terminal:
+
+```sh
+cloudflared tunnel --url http://127.0.0.1:8001
+```
+
+Open the printed `https://…trycloudflare.com` URL on your phone. Anyone with that link can view the preview. Keep your computer awake; stop both commands with Ctrl+C when finished. Embedding and playback depend on Instagram and the browser.
+
+Run tests with `python3 -m unittest discover -s tests -v`.
