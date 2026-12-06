@@ -17,38 +17,43 @@ from test_matches import MemberDatabaseCase, ORIGIN
 
 class CollaborationTests(unittest.TestCase):
     def setUp(self):
-        self.enterContext(patch.dict(os.environ, {"OPENAI_API_KEY": "private-key", "OPENAI_MODEL": "test-model"}))
+        self.enterContext(patch.dict(os.environ, {"OPENROUTER_API_KEY": "private-key", "OPENROUTER_MODEL": "test-model"}))
         self.urlopen = self.enterContext(patch("backend.collaboration.urlopen"))
 
     def test_request_and_plain_text_response(self):
-        result = {"status": "completed", "output": [
-            {"type": "message", "content": [{"type": "output_text", "text": "Make a streetwear lookbook together."}]}
-        ]}
+        result = {"choices": [{"finish_reason": "stop", "message": {
+            "content": "Make a streetwear lookbook together."
+        }}]}
         self.urlopen.return_value.__enter__.return_value = io.StringIO(json.dumps(result))
         profiles = [{"name": "Fictional model", "roles": ["model"], "styles": ["streetwear"]}]
         self.assertEqual(generate_idea(profiles), "Make a streetwear lookbook together.")
         request = self.urlopen.call_args.args[0]
         payload = json.loads(request.data)
-        self.assertEqual(json.loads(payload["input"]), profiles)
-        self.assertFalse(payload["store"])
+        self.assertEqual(request.full_url, "https://openrouter.ai/api/v1/chat/completions")
+        self.assertEqual(json.loads(payload["messages"][1]["content"]), profiles)
+        self.assertEqual(payload["messages"][0]["role"], "system")
+        self.assertEqual(payload["model"], "test-model")
+        self.assertEqual(payload["max_tokens"], 300)
         self.assertEqual(request.get_header("Authorization"), "Bearer private-key")
         self.assertNotIn("private-key", request.full_url)
 
     def test_missing_key_does_not_call_provider(self):
-        with patch.dict(os.environ, {"OPENAI_API_KEY": ""}):
+        with patch.dict(os.environ, {"OPENROUTER_API_KEY": ""}):
             with self.assertRaises(HTTPException) as error:
                 generate_idea([])
         self.assertEqual(error.exception.status_code, 503)
         self.urlopen.assert_not_called()
 
     def test_provider_errors_and_invalid_outputs_are_redacted(self):
-        for body in ("bad JSON", "[]", "{}", '{"status":"incomplete"}',
-                     '{"status":"completed","output":[{"type":"message","content":[]}]}'):
+        for body in ("bad JSON", "[]", "{}", '{"choices":[]}',
+                     '{"choices":[{"finish_reason":"length","message":{"content":"cut off"}}]}',
+                     '{"choices":[{"finish_reason":"stop","message":{"content":null}}]}',
+                     '{"error":{"message":"private-key"}}'):
             self.urlopen.return_value.__enter__.return_value = io.StringIO(body)
             with self.assertRaises(HTTPException) as error:
                 generate_idea([])
             self.assertEqual(error.exception.status_code, 502)
-        self.urlopen.side_effect = HTTPError("https://api.openai.com", 429, "private-key", {}, None)
+        self.urlopen.side_effect = HTTPError("https://openrouter.ai", 429, "private-key", {}, None)
         with self.assertRaises(HTTPException) as error:
             generate_idea([])
         self.assertNotIn("private-key", error.exception.detail)
