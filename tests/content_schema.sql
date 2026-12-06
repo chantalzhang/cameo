@@ -14,6 +14,10 @@ begin
         select 1 from public.posts p join public.creators c on p.creator_id = c.id
         where p.id = 'DEMO_1' and c.username = 'demo'
           and p.caption = '' and p.imported_at is not null
+          and c.bio is null and c.website is null and c.category is null
+          and p.hashtags = '{}' and p.mentions = '{}'
+          and p.tagged_users = '{}' and p.coauthors = '{}'
+          and p.published_at is null and p.duration_seconds is null and p.transcript is null
     ) then
         raise exception 'Creator/post relationship or defaults failed';
     end if;
@@ -49,6 +53,39 @@ begin
         values ('ORPHAN', gen_random_uuid(), 'orphan-url');
         raise exception 'Post without a creator accepted';
     exception when foreign_key_violation then null;
+    end;
+end;
+$$;
+
+update public.creators
+set bio = 'Fashion designer', website = 'https://example.com', category = 'Designer'
+where username = 'demo';
+
+update public.posts
+set hashtags = array['fashiondesign'], mentions = array['demo_model'],
+    tagged_users = array['model'], coauthors = array['photographer'],
+    published_at = '2026-12-01T12:00:00Z', duration_seconds = 12.5,
+    transcript = 'I make sculptural clothing.'
+where id = 'DEMO_1';
+
+do $$
+begin
+    if not exists (
+        select 1 from public.posts p join public.creators c on p.creator_id = c.id
+        where p.id = 'DEMO_1'
+          and c.bio = 'Fashion designer' and c.website = 'https://example.com'
+          and c.category = 'Designer'
+          and p.hashtags = array['fashiondesign'] and p.mentions = array['demo_model']
+          and p.tagged_users = array['model'] and p.coauthors = array['photographer']
+          and p.published_at = '2026-12-01T12:00:00Z'::timestamptz
+          and p.duration_seconds = 12.5 and p.transcript = 'I make sculptural clothing.'
+    ) then
+        raise exception 'Enriched metadata did not round-trip';
+    end if;
+    begin
+        update public.posts set duration_seconds = -1 where id = 'DEMO_1';
+        raise exception 'Negative video duration accepted';
+    exception when check_violation then null;
     end;
 end;
 $$;
