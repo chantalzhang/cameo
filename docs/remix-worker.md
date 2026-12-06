@@ -13,6 +13,8 @@ Vercel Python Serverless Functions cannot bundle `ffmpeg`, OpenCV, and PySceneDe
 
 ## Run Locally or on Railway / Fly.io / Render
 
+Apply all files in `supabase/migrations/` in filename order before deploying the API or starting the worker. `20261206140000_restore_video_pipeline_tables.sql` creates the private source-video, video-sync, and remix-job tables.
+
 ```bash
 # Docker (Railway / Fly.io / Render — point Dockerfile path to Dockerfile.worker)
 docker build -f Dockerfile.worker -t cameo-remix-worker .

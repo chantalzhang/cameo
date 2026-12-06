@@ -44,16 +44,16 @@ class FeedTests(unittest.TestCase):
         response = self.client.get("/feed")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json(), [])
-        self.assertEqual(self.query.call_args.args[1], ([], [], None, None, False, 20, 0))
+        self.assertEqual(self.query.call_args.args[1], ([], [], False, None, None, 20, 0))
         self.assertEqual(self.connect.call_args.kwargs["sslmode"], "require")
 
     def test_pagination_parameters(self):
         self.client.get("/feed?limit=2&offset=4")
-        self.assertEqual(self.query.call_args.args[1], ([], [], None, None, False, 2, 4))
+        self.assertEqual(self.query.call_args.args[1], ([], [], False, None, None, 2, 4))
 
     def test_profile_parameters_are_bound(self):
         self.client.get("/feed?roles=model&roles=filmmaker&styles=streetwear")
-        self.assertEqual(self.query.call_args.args[1], (["model", "filmmaker"], ["streetwear"], None, None, False, 20, 0))
+        self.assertEqual(self.query.call_args.args[1], (["model", "filmmaker"], ["streetwear"], False, None, None, 20, 0))
 
     def test_invalid_pagination_never_connects(self):
         for query in ("limit=0", "limit=101", "limit=nope", "offset=-1"):

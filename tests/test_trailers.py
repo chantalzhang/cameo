@@ -52,6 +52,8 @@ class TrailerWorkerDatabaseTests(MemberDatabaseCase):
     def setUp(self):
         super().setUp()
         self.enterContext(patch.dict(os.environ, WORKER_SETTINGS))
+        # Exercise the external trailer worker independently of the local remix queue.
+        self.enterContext(patch("backend.matches.enqueue_remix"))
         self.worker = self.enterContext(TestClient(app))
 
     def claim(self):

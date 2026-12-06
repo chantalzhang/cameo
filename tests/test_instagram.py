@@ -243,6 +243,9 @@ class InstagramDatabaseTests(unittest.TestCase):
         self.login()
         self.assertEqual(self.client.get("/me").status_code, 200)
         self.assertEqual(self.client.get("/me/feed").json(), [])
+        self.assertEqual(self.connection.execute(
+            "select status from public.member_video_sync_jobs"
+        ).fetchall(), [("queued",)])
 
     def test_profile_validation_and_cross_origin_writes(self):
         self.login()
