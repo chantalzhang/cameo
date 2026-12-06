@@ -101,7 +101,11 @@ def _published(value):
 
 
 def store_member_videos(member_id, clips: list[dict]) -> int:
-    """Replace this member's library with the clips that downloaded successfully."""
+    """Upsert clips that downloaded, keep the 20 newest, and retry failed remixes.
+
+    Downloads that fail are skipped. Existing rows stay until a newer clip replaces them.
+    The import of kick is inside the function so this module can load before remix_jobs.
+    """
     saved = []
     seen = set()
     for clip in clips:
@@ -164,8 +168,17 @@ def store_member_videos(member_id, clips: list[dict]) -> int:
     return len(saved)
 
 
+def library_size(member_id) -> int:
+    with database() as connection:
+        row = connection.execute(
+            "select count(*)::int as n from public.member_source_videos where member_id = %s",
+            (member_id,),
+        ).fetchone()
+    return int(row["n"])
+
+
 def ingest_member_library(member_id, username: str, graph_posts: list[dict]) -> int:
-    """Download Graph media URLs first, then fill from Apify up to 20 videos."""
+    """Download Graph media URLs first, then fill from Apify. Returns the stored count."""
     clips = []
     for post in graph_posts or []:
         media_url = post.get("media_url")
@@ -178,15 +191,13 @@ def ingest_member_library(member_id, username: str, graph_posts: list[dict]) -> 
             "published_at": post.get("published_at"),
             "video_url": media_url,
         })
-    saved = store_member_videos(member_id, clips) if clips else 0
-    if saved >= MAX_VIDEOS:
-        return saved
+    if clips:
+        store_member_videos(member_id, clips)
+    size = library_size(member_id)
+    if size >= MAX_VIDEOS:
+        return size
     have = {str(clip.get("external_id")) for clip in clips}
-    extra = []
-    for reel in apify_reels(username, MAX_VIDEOS):
-        if reel["external_id"] in have:
-            continue
-        extra.append(reel)
-    if not extra:
-        return saved
-    return saved + store_member_videos(member_id, extra)
+    extra = [reel for reel in apify_reels(username, MAX_VIDEOS) if reel["external_id"] not in have]
+    if extra:
+        store_member_videos(member_id, extra)
+    return library_size(member_id)

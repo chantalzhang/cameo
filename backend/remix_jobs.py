@@ -1,8 +1,15 @@
-"""Queue a remix when two members match, using the videos saved at account link."""
+"""Queue a remix when two members match, using the videos saved at account link.
+
+See docs/remix.md for the host requirements, routes, and retry rules. The worker
+threads live in this process: one render at a time, and the wait list is memory
+only. A restart does not lose the database row. The next status read claims a
+queued, failed, or stale running job again.
+"""
 
 from __future__ import annotations
 
 import json
+import logging
 import sys
 import tempfile
 import threading
@@ -19,6 +26,7 @@ from backend.sessions import database
 
 
 router = APIRouter()
+log = logging.getLogger(__name__)
 CurrentUser = Annotated[AuthUser, Depends(get_current_user)]
 _running: set[str] = set()
 _waiting: list[str] = []
@@ -85,7 +93,8 @@ def _run(match_id: str) -> None:
         match = connection.execute("select * from public.matches where id = %s", (match_id,)).fetchone()
     try:
         output, timeline = render_match(match)
-    except Exception as exc:
+    except Exception:
+        log.exception("Remix failed for match %s", match_id)
         message = "Remix failed. It will run again after more videos are saved."
         with database() as connection:
             connection.execute("""

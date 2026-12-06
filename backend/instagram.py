@@ -1,4 +1,5 @@
 import json
+import logging
 import os
 import secrets
 import threading
@@ -19,16 +20,18 @@ from scripts.tag_creator import tag_creator
 
 
 router = APIRouter()
+log = logging.getLogger(__name__)
 STATE_COOKIE = "cameo_instagram_state"
 GRAPH = "https://graph.facebook.com/v27.0"
 SESSION_SECONDS = 7 * 24 * 60 * 60
 
 
 def _ingest_library(member_id, username, posts):
+    """Download reel bytes after the sign-in redirect. Failures stay in the server log."""
     try:
         ingest_member_library(member_id, username, posts)
     except Exception:
-        return
+        log.exception("Instagram library ingest failed for member %s", member_id)
 
 
 def setting(name):
