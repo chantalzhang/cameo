@@ -2,7 +2,7 @@ import { useEffect } from 'react'
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import { getAcquaintance, getCreator, makeCameo, reciprocates, seedCameos } from '../data/mock'
-import type { Cameo, DemoSession, LiveMatch, LiveMessage, Message, Platform, Session, TrailerJob } from '../data/types'
+import type { Cameo, DemoSession, LiveMatch, LiveMessage, Message, Platform, PublicProfilePreview, Session, TrailerJob } from '../data/types'
 import { demoTrailerService } from '../services/demoTrailerService'
 import { canUseLiveChat, liveCameoApi, livePageSize } from '../services/liveCameoApi'
 import { validateMessage } from '../services/messageRules'
@@ -34,6 +34,8 @@ interface CameoState {
   likedCreatorIds: string[]
   cameos: Cameo[]
   connectPlatform: (platform: Platform) => void
+  startPublicPreview: (profile: PublicProfilePreview) => void
+  endPublicPreview: () => void
   setMuted: (muted: boolean) => void
   toggleLike: (creatorId: string) => { liked: boolean; matched: boolean }
   requestIntroduction: (cameoId: string) => void
@@ -279,6 +281,23 @@ export function createCameoStore(trailers: TrailerService) {
         get().reconcileDemo()
       },
 
+      startPublicPreview(profile) {
+        get().clearLiveSession()
+        const cameos = seedCameos(Date.now())
+        set({
+          ...liveDefaults,
+          session: { kind: 'demo', platform: profile.platform, preview: profile },
+          connectedPlatforms: [],
+          cameos,
+          likedCreatorIds: cameos.map(({ creatorId }) => creatorId),
+        })
+        get().reconcileDemo()
+      },
+
+      endPublicPreview() {
+        set({ session: null, cameos: [], likedCreatorIds: [], connectedPlatforms: [] })
+      },
+
       setPlatformConnected(platform, connected) {
         set((state) => ({
           connectedPlatforms: connected
@@ -299,7 +318,7 @@ export function createCameoStore(trailers: TrailerService) {
           set({ likedCreatorIds: likedCreatorIds.filter((id) => id !== creatorId) })
           return { liked: false, matched: false }
         }
-        if (!getCreator(creatorId)) return { liked: false, matched: false }
+        if (!getCreator(creatorId) && !session?.preview) return { liked: false, matched: false }
 
         const canMatch = reciprocates.includes(creatorId) && !cameos.some((cameo) => cameo.creatorId === creatorId)
         const match = canMatch ? makeCameo(creatorId, new Date().toISOString()) : undefined
@@ -382,6 +401,8 @@ export function createCameoStore(trailers: TrailerService) {
 }
 
 export const useCameoStore = createCameoStore(demoTrailerService)
+
+export const selectPublicPreview = (state: CameoState) => state.session?.kind !== 'live' ? state.session?.preview : undefined
 
 
 export function useLiveMatches() {

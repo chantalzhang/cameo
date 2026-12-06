@@ -11,7 +11,7 @@ import Login from './screens/Login'
 import Settings from './screens/Settings'
 import Trailer from './screens/Trailer'
 import { memberApi } from './services/memberApi'
-import { selectNextDemoUpdateAt, useCameoStore } from './state/useCameoStore'
+import { selectNextDemoUpdateAt, selectPublicPreview, useCameoStore } from './state/useCameoStore'
 
 function SessionGate() {
   const session = useCameoStore(state => state.session)
@@ -68,6 +68,7 @@ function Tabs({ publicFeed = false }: { publicFeed?: boolean }) {
 
 function AppRoutes() {
   const live = useCameoStore(state => state.session?.kind === 'live')
+  const preview = useCameoStore(selectPublicPreview)
   const reconcile = useCameoStore(state => state.reconcileDemo)
   const nextUpdate = useCameoStore(selectNextDemoUpdateAt)
   const shell = useRef<HTMLDivElement>(null)
@@ -110,7 +111,16 @@ function AppRoutes() {
 
   return (
     <div ref={shell} className={`cameo-shell relative isolate mx-auto w-full overflow-hidden${signingIn ? " cameo-shell--signing-in" : ""}`}>
-      <Outlet />
+      {preview && (
+        <aside className="absolute inset-x-0 top-0 z-50 flex h-16 items-center justify-between gap-2 bg-amber-100 px-4 text-xs text-black">
+          <span><strong>Previewing @{preview.username} · ownership not verified.</strong><br />
+            Likes, matches, chat and trailers are simulated.</span>
+          <NavLink to="/login" className="shrink-0 underline" onClick={() => useCameoStore.getState().endPublicPreview()}>Exit preview</NavLink>
+        </aside>
+      )}
+      <div className="absolute inset-x-0 bottom-0" style={{ top: preview ? 64 : 0 }}>
+        <Outlet />
+      </div>
     </div>
   )
 }
@@ -118,13 +128,14 @@ function AppRoutes() {
 const navigation = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined
 const reloadedDemo = navigation?.type === 'reload'
   && useCameoStore.getState().session?.kind !== 'live'
+  && !selectPublicPreview(useCameoStore.getState())
   && Boolean(useCameoStore.getState().session)
 
 if (reloadedDemo) {
   useCameoStore.setState({ session: null })
 }
 
-const sessionReady = memberApi.currentMember(AbortSignal.timeout(5000))
+const sessionReady = selectPublicPreview(useCameoStore.getState()) ? Promise.resolve() : memberApi.currentMember(AbortSignal.timeout(5000))
   .then((member) => {
     if (member?.id) useCameoStore.getState().setLiveSession(member.id)
     else if (useCameoStore.getState().session?.kind === 'live') useCameoStore.getState().clearLiveSession()

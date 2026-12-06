@@ -1,0 +1,11 @@
+# Public profile demo
+
+On `/login`, choose **Paste public profile**, select Instagram or TikTok for a bare username, and enter a handle or full HTTPS profile link. Links determine their own platform. No social authorization is required.
+
+- The preview shows public name/bio and creative roles/styles. Known catalog profiles need no provider call. Other profiles use publicly readable Instagram page metadata or TikTok's official profile oEmbed response. Apify optionally fills gaps when available. The existing OpenRouter tagger uses available bios/captions; no videos are downloaded. If metadata does not provide enough creative context, choose a creative role explicitly before entering the demo.
+- The feed uses the existing personalized ranking engine without a member identity or private like history. Settings shows the preview profile. The banner identifies the profile as unverified throughout the demo.
+- Likes stay local. Matches, messages, and trailers use the existing fictional demo examples. No member, authentication session, real like, message, or remix job is created. Exiting the preview does not log out a real server-side account.
+- Successful external lookups are cached for 24 hours. At most 20 uncached external profiles are attempted per hour across all instances; failed attempts also consume budget and cannot be retried for an hour. Only publicly readable metadata is used; private posts and messages are never accessed. Unreadable profiles fail rather than being presented as verified accounts.
+- Apply `20261206160000_add_public_profile_previews.sql` before using the feature. The cache is backend-only with RLS and no browser policies. Optional backend `APIFY_TOKEN` enables richer metadata lookup; `OPENROUTER_API_KEY` enables automatic tags. Without these, readable public metadata and a manually selected demo role still work.
+
+API: `POST /demo/profile` with `{"platform":"instagram","profile":"@username"}` returns the public snapshot. `GET /demo/feed?platform=instagram&username=username&roles=musician` ranks from that snapshot and the visitor's local role/style choices; it never starts a scrape. Use the `/fastapi` prefix on Vercel. Both responses are no-store; neither grants authenticated API access.
