@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import RedirectResponse, Response
 from pydantic import BaseModel, Field
 
+from backend.avatars import save_member_avatar
 from backend.auth import AuthUser, get_current_user
 from backend.sessions import SESSION_COOKIE, database, token_hash
 from scripts.import_instagram import import_posts
@@ -78,9 +79,16 @@ def instagram_identity(code):
     account_id = str(accounts[0].get("id", ""))
     if not account_id.isascii() or not account_id.isdigit():
         raise HTTPException(502, "Invalid Instagram account response.")
-    profile = provider_json(URLRequest(
-        f"{GRAPH}/{account_id}?fields=id,username,name", headers=headers,
-    ))
+    try:
+        profile = provider_json(URLRequest(
+            f"{GRAPH}/{account_id}?fields=id,username,name,profile_picture_url", headers=headers,
+        ))
+    except HTTPException as error:
+        if error.status_code != 502:
+            raise
+        profile = provider_json(URLRequest(
+            f"{GRAPH}/{account_id}?fields=id,username,name", headers=headers,
+        ))
     if (str(profile.get("id", "")) != account_id
             or not isinstance(profile.get("username"), str) or not profile["username"]):
         raise HTTPException(502, "Invalid Instagram profile.")
@@ -196,6 +204,7 @@ def callback(request: Request, state: str = "", code: str = "", error: str = "")
                 insert into public.member_profiles (instagram_user_id, creator_id) values (%s, %s)
                 returning *
             """, (str(profile["user_id"]), creator["id"])).fetchone()
+        save_member_avatar(connection, member["id"], profile.get("profile_picture_url"))
         if member.get("name") is not None:
             for post in posts:
                 post["creator"]["name"] = member["name"]

@@ -128,7 +128,8 @@ def list_matches(response: Response, user: CurrentUser, limit: int = Query(20, g
         matches = connection.execute("""
             select m.*,
                 json_build_object('member_id', partner.id, 'username', c.username,
-                                  'name', c.name, 'profile_url', c.profile_url) as partner,
+                                  'name', c.name, 'profile_url', c.profile_url,
+                                  'avatar_url', to_jsonb(partner)->>'avatar_url') as partner,
                 coalesce(
                     (
                         select json_build_object('member_id', mut.id, 'username', mc.username, 'name', mc.name)

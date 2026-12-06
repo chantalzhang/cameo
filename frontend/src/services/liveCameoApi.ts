@@ -4,6 +4,7 @@ type MatchPersonResponse = {
   member_id: string
   username: string
   name: string | null
+  avatar_url?: string | null
 }
 
 type MessageResponse = {
@@ -50,7 +51,7 @@ function post<T>(path: string, body: object, signal?: AbortSignal) {
 
 function person(row: MatchPersonResponse): LiveMatchPerson {
   const username = row.username.replace(/^@/, '')
-  return { memberId: row.member_id, handle: `@${username}`, name: row.name || username }
+  return { memberId: row.member_id, handle: `@${username}`, name: row.name || username, avatarUrl: mediaUrl(row.avatar_url) }
 }
 
 function message(row: MessageResponse): LiveMessage {

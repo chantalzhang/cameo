@@ -93,6 +93,7 @@ export interface LiveSession {
 export type Session = DemoSession | LiveSession
 
 export interface LiveMatchPerson {
+  avatarUrl?: string
   memberId: string
   handle: string
   name: string

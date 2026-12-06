@@ -10,6 +10,7 @@ from urllib.request import Request as URLRequest, urlopen
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import RedirectResponse
 
+from backend.avatars import save_member_avatar
 from backend.sessions import SESSION_COOKIE, database, token_hash
 
 
@@ -128,6 +129,7 @@ def tiktok_identity_and_videos(code: str, redirect_uri: str) -> tuple[dict, list
         "name": display_name,
         "profile_url": profile_url,
         "bio": bio,
+        "avatar_url": user_obj.get("avatar_url"),
     }
 
     # 2. Fetch up to 20 public videos if video.list scope was granted
@@ -304,6 +306,8 @@ def tiktok_callback(request: Request, state: str = "", code: str = "", error: st
                 """,
                 (profile["open_id"], creator_id),
             ).fetchone()
+
+        save_member_avatar(connection, member["id"], profile.get("avatar_url"))
 
         # Import authorized TikTok videos into unified public.posts
         for v in videos:
