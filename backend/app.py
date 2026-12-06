@@ -14,6 +14,7 @@ from backend.feed_ranking import MEMBER_FEED, rank_member_feed
 from backend.instagram import read_profile, router as instagram_router
 from backend.matches import router as matches_router
 from backend.remix_api import router as remix_router
+from backend.public_preview import router as preview_router
 from backend.sessions import database
 from backend.tiktok import router as tiktok_router
 from backend.trailers import worker_router as trailer_worker_router
@@ -28,6 +29,7 @@ app.include_router(instagram_router)
 app.include_router(tiktok_router)
 app.include_router(matches_router)
 app.include_router(remix_router)
+app.include_router(preview_router)
 app.include_router(trailer_worker_router)
 if app_url := os.environ.get("CAMEO_APP_URL"):
     parsed = urlsplit(app_url)

@@ -1,6 +1,6 @@
 import { PlatformIcon } from '../components/PlatformIcon'
 import type { Platform } from '../data/types'
-import { useCameoStore } from '../state/useCameoStore'
+import { selectPublicPreview, useCameoStore } from '../state/useCameoStore'
 import LiveSettings from './LiveSettings'
 import './cameos.css'
 import './settings.css'
@@ -15,7 +15,22 @@ export default function Settings() {
   const connectedPlatforms = useCameoStore((state) => state.connectedPlatforms)
   const setPlatformConnected = useCameoStore((state) => state.setPlatformConnected)
 
+  const preview = useCameoStore(selectPublicPreview)
   if (live) return <LiveSettings />
+  if (preview) return (
+    <div className="cameos-screen">
+      <header className="cameos-brand"><span className="cameos-display">cameo.</span></header>
+      <main className="cameos-main">
+        <h1>{preview.name}</h1>
+        <p>@{preview.username} · {preview.platform} · unverified preview</p>
+        <p className="mt-4 whitespace-pre-wrap">{preview.bio}</p>
+        <h2 className="settings-section-title">Demo profile</h2>
+        <p>{[...preview.roles, ...preview.styles].map(tag => tag.replaceAll('_', ' ')).join(' · ') || 'No creative tags inferred. Showing a general feed.'}</p>
+        <p className="mt-4 text-sm">This public snapshot is not connected to a real CAMEO account. Matches, messages and trailers are local demo examples.</p>
+        <a className="mt-4 inline-block underline" href={preview.profile_url} target="_blank" rel="noreferrer">View public profile</a>
+      </main>
+    </div>
+  )
 
   return (
     <div className="cameos-screen">

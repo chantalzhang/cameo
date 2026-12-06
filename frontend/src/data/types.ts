@@ -68,9 +68,20 @@ export interface Cameo {
   trailerWatched?: boolean
 }
 
+export interface PublicProfilePreview {
+  platform: Platform
+  username: string
+  name: string
+  bio: string
+  profile_url: string
+  roles: string[]
+  styles: string[]
+}
+
 export interface DemoSession {
   kind?: 'demo'
   platform: Platform
+  preview?: PublicProfilePreview
 }
 
 export interface LiveSession {

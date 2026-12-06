@@ -5,10 +5,10 @@ import type { KeyboardEvent, MouseEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { PlatformIcon } from '../components/PlatformIcon'
 import { feedVideos, getAcquaintance, getCreator } from '../data/mock'
-import type { FeedVideo } from '../data/types'
+import type { FeedVideo, PublicProfilePreview } from '../data/types'
 import { feedPageSize, loadLiveFeed } from '../services/feedApi'
 import type { LiveReelEntry } from '../services/feedApi'
-import { useCameoStore } from '../state/useCameoStore'
+import { selectPublicPreview, useCameoStore } from '../state/useCameoStore'
 import './feed.css'
 
 interface ReelEntry extends Omit<LiveReelEntry, 'creator' | 'liked' | 'postId'> {
@@ -310,7 +310,7 @@ interface FeedPage {
   notice?: string
 }
 
-type FeedMode = 'member' | 'public' | 'demo'
+type FeedMode = 'member' | 'public' | 'demo' | 'preview'
 const initialPage: FeedPage = { entries: [], offset: 0, done: false, excluded: [] }
 
 function mergeFeedEntries(existing: LiveReelEntry[], incoming: LiveReelEntry[]) {
@@ -321,11 +321,12 @@ function mergeFeedEntries(existing: LiveReelEntry[], incoming: LiveReelEntry[]) 
 
 export function Feed({ publicFeed = false }: { publicFeed?: boolean }) {
   const memberId = useCameoStore((state) => state.session?.kind === 'live' ? state.session.memberId : undefined)
-  const mode = publicFeed ? 'public' : memberId ? 'member' : 'demo'
-  return <FeedContent key={mode === 'member' ? `member:${memberId}` : mode} mode={mode} />
+  const preview = useCameoStore(selectPublicPreview)
+  const mode = publicFeed ? 'public' : memberId ? 'member' : preview ? 'preview' : 'demo'
+  return <FeedContent key={mode === 'member' ? `member:${memberId}` : `${mode}:${preview?.platform}:${preview?.username}`} mode={mode} preview={mode === 'preview' ? preview : undefined} />
 }
 
-function FeedContent({ mode }: { mode: FeedMode }) {
+function FeedContent({ mode, preview }: { mode: FeedMode; preview?: PublicProfilePreview }) {
   const scrollerRef = useRef<HTMLDivElement>(null)
   const [activeIndex, setActiveIndex] = useState(0)
   const [suspended, setSuspended] = useState(document.hidden)
@@ -356,7 +357,7 @@ function FeedContent({ mode }: { mode: FeedMode }) {
     setPage((current) => ({ ...current, notice: undefined }))
 
     try {
-      const result = await loadLiveFeed(mode, offset, request.signal, excluded)
+      const result = await loadLiveFeed(mode === 'preview' ? 'public' : mode, offset, request.signal, excluded, preview)
       if (request.signal.aborted) return
       setPage((current) => {
         const kept = refresh ? current.entries.slice(0, newestSeen.current + 1) : current.entries
@@ -378,7 +379,7 @@ function FeedContent({ mode }: { mode: FeedMode }) {
         setLoading(false)
       }
     }
-  }, [mode])
+  }, [mode, preview])
 
   useEffect(() => {
     mounted.current = true
@@ -439,6 +440,11 @@ function FeedContent({ mode }: { mode: FeedMode }) {
   }, [matchedCreator])
 
   async function handleLike(entry: ReelEntry) {
+    if (mode === 'preview') {
+      toggleLike(entry.creator.id)
+      setLikeNotice('Preview only — no like was sent. Matches and chat use fictional demo partners.')
+      return
+    }
     if (mode === 'demo') {
       if (toggleLike(entry.creator.id).matched) setMatchedCreator(entry.creator)
       return
@@ -513,7 +519,7 @@ function FeedContent({ mode }: { mode: FeedMode }) {
             setMuted={setMuted}
             suspended={suspended || !!details}
             liked={Boolean(entry.liked || likedIds.includes(entry.creator.id))}
-            likeEnabled={mode === 'demo' || (mode === 'member' && Boolean(entry.memberId))}
+            likeEnabled={mode === 'demo' || mode === 'preview' || (mode === 'member' && Boolean(entry.memberId))}
             likeDisabled={mode === 'member' && (Boolean(pendingLike) || Boolean(entry.liked || likedIds.includes(entry.creator.id)))}
             onDetails={(view) => setDetails({ ...entry, view })}
             onSwipe={scrollToNeighbor}

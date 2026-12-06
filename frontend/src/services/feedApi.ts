@@ -1,4 +1,4 @@
-import type { Platform } from '../data/types'
+import type { Platform, PublicProfilePreview } from '../data/types'
 
 interface FeedTag {
   slug: string
@@ -140,9 +140,15 @@ function toEntry(row: LiveFeedPost): LiveReelEntry[] {
 
 export const feedPageSize = 20
 
-export async function loadLiveFeed(mode: 'member' | 'public', offset: number, signal: AbortSignal, excluded: string[] = []) {
-  const path = mode === 'member' ? '/fastapi/me/feed' : '/fastapi/feed'
+export async function loadLiveFeed(mode: 'member' | 'public', offset: number, signal: AbortSignal, excluded: string[] = [], preview?: PublicProfilePreview) {
+  const path = preview ? '/fastapi/demo/feed' : mode === 'member' ? '/fastapi/me/feed' : '/fastapi/feed'
   const query = new URLSearchParams({ limit: String(feedPageSize), offset: String(offset) })
+  if (preview) {
+    query.set('platform', preview.platform)
+    query.set('username', preview.username)
+    for (const role of preview.roles) query.append('roles', role)
+    for (const style of preview.styles) query.append('styles', style)
+  }
   if (mode === 'member') {
     for (const id of excluded) query.append('exclude', id)
   }
@@ -152,7 +158,9 @@ export async function loadLiveFeed(mode: 'member' | 'public', offset: number, si
   }
   const payload: unknown = await response.json()
   if (!Array.isArray(payload)) throw new Error('The feed could not load.')
-  const entries = (payload as LiveFeedPost[]).flatMap(toEntry)
+  const entries = (payload as LiveFeedPost[]).flatMap(toEntry).filter(entry =>
+    !preview || entry.reel.platform !== preview.platform || entry.creator.handle.toLowerCase() !== `@${preview.username}`,
+  )
   const uniqueEntries = new Map(entries.map((entry) => [entry.reel.id, entry]))
   return { entries: [...uniqueEntries.values()], received: payload.length }
 }
