@@ -83,7 +83,7 @@ function embedFor(platform: Platform, source?: URL) {
     return post ? `https://www.instagram.com/${post[1] === 'p' ? 'p' : 'reel'}/${post[2]}/embed/` : undefined
   }
   const videoId = source.pathname.match(/^\/@[^/]+\/video\/(\d+)\/?$/)?.[1]
-  return videoId ? `https://www.tiktok.com/player/v1/${videoId}?autoplay=1&muted=1` : undefined
+  return videoId ? `https://www.tiktok.com/player/v1/${videoId}?controls=0&autoplay=1&muted=1&force_muted=1&loop=1` : undefined
 }
 
 function recommendationReason(row: LiveFeedPost) {

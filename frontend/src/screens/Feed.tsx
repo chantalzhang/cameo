@@ -3,6 +3,7 @@ import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { KeyboardEvent, MouseEvent } from 'react'
 import { Link } from 'react-router-dom'
+import TikTokPlayer from '../components/TikTokPlayer'
 import FeedTutorial, { completeFeedTutorial, shouldShowFeedTutorial } from '../components/FeedTutorial'
 import { PlatformIcon } from '../components/PlatformIcon'
 import { feedVideos, getAcquaintance, getCreator } from '../data/mock'
@@ -165,15 +166,19 @@ function Reel({ reel, creator, matchNiche, active, nearby, warming, muted, setMu
       {!reel.videoUrl && (
         active && !suspended && reel.embedUrl ? (
           <div className="feed-live-frame" data-platform={reel.platform}>
-            <iframe
-              className="feed-live-player"
-              src={reel.embedUrl}
-              title={`${sourceLabel} reel by ${creator.handle}`}
-              allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
-              sandbox="allow-scripts allow-same-origin allow-popups"
-              allowFullScreen
-              scrolling="no"
-            />
+            {reel.platform === 'tiktok' ? (
+              <TikTokPlayer src={reel.embedUrl} title={`TikTok video by ${creator.handle}`} warming={warming} />
+            ) : (
+              <iframe
+                className="feed-live-player"
+                src={reel.embedUrl}
+                title={`${sourceLabel} reel by ${creator.handle}`}
+                allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
+                sandbox="allow-scripts allow-same-origin allow-popups"
+                allowFullScreen
+                scrolling="no"
+              />
+            )}
             {reel.platform === 'instagram' && (
               <div
                 className="feed-live-swipe"
