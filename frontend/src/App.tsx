@@ -49,15 +49,15 @@ function Tabs({ publicFeed = false }: { publicFeed?: boolean }) {
         <Outlet />
       </div>
       <nav aria-label="Primary" className="cameo-nav absolute inset-x-0 bottom-0 z-20 grid grid-cols-3">
-        <NavLink viewTransition to={`${publicFeed ? '/discover' : '/feed'}${footerPreviewSearch}`} className="cameo-nav__tab" end>
+        <NavLink to={`${publicFeed ? '/discover' : '/feed'}${footerPreviewSearch}`} className="cameo-nav__tab" end>
           <span className="cameo-nav__icon" key={footer}><FeedTabIcon /></span>
           <span className="cameo-nav__label">Feed</span>
         </NavLink>
-        <NavLink viewTransition to={`${publicFeed ? '/login' : '/cameos'}${footerPreviewSearch}`} className="cameo-nav__tab" end>
+        <NavLink to={`${publicFeed ? '/login' : '/cameos'}${footerPreviewSearch}`} className="cameo-nav__tab" end>
           <span className="cameo-nav__icon" key={footer}><MatchesTabIcon /></span>
           <span className="cameo-nav__label">Matches</span>
         </NavLink>
-        <NavLink viewTransition to={`${publicFeed ? '/login' : '/settings'}${footerPreviewSearch}`} className="cameo-nav__tab" end>
+        <NavLink to={`${publicFeed ? '/login' : '/settings'}${footerPreviewSearch}`} className="cameo-nav__tab" end>
           <span className="cameo-nav__icon" key={footer}><SettingsIcon className="tab-settings-icon" size={20} strokeWidth={1.7} aria-hidden="true" /></span>
           <span className="cameo-nav__label">Settings</span>
         </NavLink>

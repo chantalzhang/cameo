@@ -69,7 +69,7 @@ function mediaUrl(value?: string | null) {
 
 export const liveCameoApi = {
   like(memberId: string, signal?: AbortSignal) {
-    return post<{ matched: boolean; match_id: string | null }>('/likes', { target_member_id: memberId }, signal)
+    return post<{ matched: boolean; match_id: string | null }>('/likes?defer_idea=true', { target_member_id: memberId }, signal)
   },
 
   async getMatches(offset: number, signal?: AbortSignal): Promise<LiveMatch[]> {

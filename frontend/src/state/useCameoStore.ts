@@ -192,13 +192,14 @@ export function createCameoStore(trailers: TrailerService) {
         if (pending) return pending
         if (get().likedCreatorIds.includes(memberId)) return Promise.resolve(false)
 
-        const request = liveCameoApi.like(memberId, signal).then(async (result) => {
+        const request = liveCameoApi.like(memberId, signal).then((result) => {
           if (signal.aborted) return false
           set((state) => ({ likedCreatorIds: [...new Set([...state.likedCreatorIds, memberId])] }))
           if (result.matched) {
             // A list request already in flight may have started before this match existed.
-            await matchesRequest
-            if (!signal.aborted) await get().loadLiveMatches().catch(() => {})
+            void (matchesRequest ?? Promise.resolve()).then(() => {
+              if (!signal.aborted) return get().loadLiveMatches()
+            })
           }
           return result.matched && !signal.aborted
         }).finally(() => {

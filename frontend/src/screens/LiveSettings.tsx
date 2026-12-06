@@ -27,15 +27,21 @@ export default function LiveSettings() {
 
   useEffect(() => {
     const controller = new AbortController()
-    Promise.all([memberApi.profile(controller.signal), memberApi.catalog(controller.signal)])
-      .then(([saved, options]) => {
+    void memberApi.profile(controller.signal)
+      .then((saved) => {
         if (controller.signal.aborted) return
         setProfile(saved)
         setDraft(createDraft(saved))
-        setCatalog(options)
       })
       .catch(() => {
         if (!controller.signal.aborted) setNotice('Could not load your profile.')
+      })
+    void memberApi.catalog(controller.signal)
+      .then((options) => {
+        if (!controller.signal.aborted) setCatalog(options)
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setNotice('Could not load the niche catalog.')
       })
     return () => controller.abort()
   }, [])

@@ -1,6 +1,6 @@
 import { Heart, Play, Volume2, VolumeX, X } from 'lucide-react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { KeyboardEvent, MouseEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { PlatformIcon } from '../components/PlatformIcon'
@@ -322,6 +322,8 @@ interface FeedPage {
 type FeedMode = 'member' | 'public' | 'demo' | 'preview'
 const initialPage: FeedPage = { entries: [], offset: 0, done: false, excluded: [] }
 
+const feedSnapshots = new Map<string, { page: FeedPage; activeIndex: number; seen: number; fetchedAt: number }>()
+
 function mergeFeedEntries(existing: LiveReelEntry[], incoming: LiveReelEntry[]) {
   const byId = new Map(existing.map((entry) => [entry.reel.id, entry]))
   for (const entry of incoming) byId.set(entry.reel.id, entry)
@@ -332,20 +334,26 @@ export function Feed({ publicFeed = false }: { publicFeed?: boolean }) {
   const memberId = useCameoStore((state) => state.session?.kind === 'live' ? state.session.memberId : undefined)
   const preview = useCameoStore(selectPublicPreview)
   const mode = publicFeed ? 'public' : memberId ? 'member' : preview ? 'preview' : 'demo'
-  return <FeedContent key={mode === 'member' ? `member:${memberId}` : `${mode}:${preview?.platform}:${preview?.username}`} mode={mode} preview={mode === 'preview' ? preview : undefined} />
+  const feedKey = mode === 'member' ? `member:${memberId}` : `${mode}:${preview?.platform}:${preview?.username}`
+  return <FeedContent key={feedKey} feedKey={feedKey} mode={mode} preview={mode === 'preview' ? preview : undefined} />
 }
 
-function FeedContent({ mode, preview }: { mode: FeedMode; preview?: PublicProfilePreview }) {
+function FeedContent({ mode, preview, feedKey }: { mode: FeedMode; preview?: PublicProfilePreview; feedKey: string }) {
+  const [snapshot] = useState(() => {
+    const recent = feedSnapshots.get(feedKey)
+    return recent && Date.now() - recent.fetchedAt < 120_000 ? recent : undefined
+  })
+  const fetchedAt = useRef(snapshot?.fetchedAt ?? 0)
   const scrollerRef = useRef<HTMLDivElement>(null)
-  const [activeIndex, setActiveIndex] = useState(0)
+  const [activeIndex, setActiveIndex] = useState(snapshot?.activeIndex ?? 0)
   const [suspended, setSuspended] = useState(document.hidden)
   const [details, setDetails] = useState<(ReelEntry & { view: 'creator' | 'source' }) | null>(null)
   const [matchedCreator, setMatchedCreator] = useState<ReelEntry['creator'] | null>(null)
-  const [page, setPage] = useState(initialPage)
+  const [page, setPage] = useState(snapshot?.page ?? initialPage)
   const [loading, setLoading] = useState(false)
   const [likeNotice, setLikeNotice] = useState('')
   const [pendingLike, setPendingLike] = useState<string | null>(null)
-  const newestSeen = useRef(0)
+  const newestSeen = useRef(snapshot?.seen ?? 0)
   const pageRequest = useRef<AbortController | null>(null)
   const likeInFlight = useRef(false)
   const mounted = useRef(false)
@@ -368,6 +376,7 @@ function FeedContent({ mode, preview }: { mode: FeedMode; preview?: PublicProfil
     try {
       const result = await loadLiveFeed(mode === 'preview' ? 'public' : mode, offset, request.signal, excluded, preview)
       if (request.signal.aborted) return
+      fetchedAt.current = Date.now()
       setPage((current) => {
         const kept = refresh ? current.entries.slice(0, newestSeen.current + 1) : current.entries
         return {
@@ -390,15 +399,35 @@ function FeedContent({ mode, preview }: { mode: FeedMode; preview?: PublicProfil
     }
   }, [mode, preview])
 
+  useLayoutEffect(() => {
+    if (snapshot) scrollerRef.current?.children[snapshot.activeIndex]?.scrollIntoView({ block: 'start', behavior: 'instant' })
+  }, [snapshot])
+
+  useEffect(() => {
+    if (!page.entries.length) return
+    // Retain only the most recent feed and scope it to the current identity or preview.
+    feedSnapshots.clear()
+    feedSnapshots.set(feedKey, {
+      page: { ...page, notice: undefined },
+      activeIndex,
+      seen: newestSeen.current,
+      fetchedAt: fetchedAt.current,
+    })
+  }, [activeIndex, feedKey, page])
+
   useEffect(() => {
     mounted.current = true
-    void fetchPage(0)
+    if (!snapshot) void fetchPage(0)
+    else if (Date.now() - snapshot.fetchedAt >= 15_000) {
+      const excluded = snapshot.page.entries.slice(0, snapshot.seen + 1).slice(-100).map((entry) => entry.postId)
+      void fetchPage(0, excluded, true)
+    }
     return () => {
       mounted.current = false
       pageRequest.current?.abort()
       pageRequest.current = null
     }
-  }, [fetchPage])
+  }, [fetchPage, snapshot])
 
   useEffect(() => {
     if (mode === 'demo' || page.done || page.notice || loading || !entries.length) return

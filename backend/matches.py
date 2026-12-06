@@ -1,7 +1,7 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from backend.auth import AuthUser, get_current_user
@@ -63,8 +63,17 @@ def ensure_idea(match_id, user_id):
         """, (match_id, idea)).fetchone()
 
 
+def generate_idea_after_match(match_id, user_id):
+    try:
+        return ensure_idea(match_id, user_id)
+    except HTTPException:
+        # The match remains valid if the optional opener is unavailable.
+        return None
+
+
 @router.post("/likes")
-def like(request: Request, body: LikeInput, user: CurrentUser):
+def like(request: Request, body: LikeInput, user: CurrentUser, background_tasks: BackgroundTasks,
+         defer_idea: bool = Query(False)):
     check_origin(request)
     if body.target_member_id == user.id:
         raise HTTPException(422, "You cannot like yourself.")
@@ -100,14 +109,15 @@ def like(request: Request, body: LikeInput, user: CurrentUser):
                     select * from public.matches where member_a_id = %s and member_b_id = %s
                 """, pair).fetchone()
             idea = read_idea(connection, match["id"])
-    if created:
-        try:
-            idea = ensure_idea(match["id"], user.id)
-        except HTTPException:
-            # Provider outages must not undo mutual consent or prevent messaging.
-            idea = None
+    if created and defer_idea:
+        background_tasks.add_task(generate_idea_after_match, match["id"], user.id)
+    elif created:
+        idea = generate_idea_after_match(match["id"], user.id)
+    idea_status = None
+    if match:
+        idea_status = "ready" if idea else "pending" if created and defer_idea else "unavailable"
     return {"matched": match is not None, "match_id": match["id"] if match else None,
-            "idea": idea, "idea_status": ("ready" if idea else "unavailable") if match else None}
+            "idea": idea, "idea_status": idea_status}
 
 
 @router.get("/matches")
