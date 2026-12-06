@@ -44,16 +44,16 @@ class FeedTests(unittest.TestCase):
         response = self.client.get("/feed")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json(), [])
-        self.assertEqual(self.query.call_args.args[1], ([], [], None, None, 20, 0))
+        self.assertEqual(self.query.call_args.args[1], ([], [], None, None, False, 20, 0))
         self.assertEqual(self.connect.call_args.kwargs["sslmode"], "require")
 
     def test_pagination_parameters(self):
         self.client.get("/feed?limit=2&offset=4")
-        self.assertEqual(self.query.call_args.args[1], ([], [], None, None, 2, 4))
+        self.assertEqual(self.query.call_args.args[1], ([], [], None, None, False, 2, 4))
 
     def test_profile_parameters_are_bound(self):
         self.client.get("/feed?roles=model&roles=filmmaker&styles=streetwear")
-        self.assertEqual(self.query.call_args.args[1], (["model", "filmmaker"], ["streetwear"], None, None, 20, 0))
+        self.assertEqual(self.query.call_args.args[1], (["model", "filmmaker"], ["streetwear"], None, None, False, 20, 0))
 
     def test_invalid_pagination_never_connects(self):
         for query in ("limit=0", "limit=101", "limit=nope", "offset=-1"):
@@ -102,6 +102,7 @@ class FeedDatabaseTests(unittest.TestCase):
                          datetime.fromisoformat(POST["published_at"].replace("Z", "+00:00")))
         expected = {key: value for key, value in POST.items() if key != "published_at"}
         expected["creator"] = {**POST["creator"], "member_id": None}
+        expected["inline_playable"] = None
         self.assertEqual(actual, expected)
 
     def test_ordering_and_pagination(self):
@@ -114,6 +115,17 @@ class FeedDatabaseTests(unittest.TestCase):
         self.assertEqual([page[0]["id"] for page in pages], ["D", "B", "A", "C"])
         self.assertEqual(self.client.get("/feed?offset=4").json(), [])
         self.assertEqual(self.client.get("/feed?limit=1").json(), pages[0])
+
+    def test_inline_playability_orders_and_filters_posts(self):
+        import_posts(self.connection, [
+            {**POST, "id": name, "url": f"https://www.instagram.com/reel/{name}/"}
+            for name in ("inline", "unknown", "external")
+        ])
+        self.connection.execute("update public.posts set inline_playable = (id = 'inline') where id <> 'unknown'")
+        results = self.client.get("/feed").json()
+        self.assertEqual([(row["id"], row["inline_playable"]) for row in results],
+                         [("inline", True), ("unknown", None), ("external", False)])
+        self.assertEqual(self.client.get("/feed?inline_only=true").json(), [results[0]])
 
     def test_complementary_roles_then_styles_then_recency(self):
         for username, roles, styles, date in (
