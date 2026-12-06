@@ -42,7 +42,8 @@ class RemixDatabaseTests(MemberDatabaseCase):
         self.assertEqual(self.clients[0].get("/matches").json()[0]["trailer"]["status"], "ready")
 
     def test_video_tables_are_private_and_member_deletion_cascades(self):
-        tables = ["member_source_videos", "member_video_sync_jobs", "remix_jobs"]
+        tables = ["member_source_videos", "member_video_sync_jobs", "remix_jobs",
+                  "member_connections", "member_social_followers"]
         private = self.connection.execute(
             "select relname, relrowsecurity from pg_class where relnamespace = 'public'::regnamespace and relname = any(%s)",
             (tables,),

@@ -234,8 +234,11 @@ class InstagramDatabaseTests(unittest.TestCase):
         self.identity["user_id"] = "999"
         state = self.start()
         response = self.client.get("/auth/instagram/callback", params={"state": state, "code": "code"})
-        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.status_code, 409)
         self.assertEqual(self.client.get("/me").json(), original)
+        self.assertEqual(self.connection.execute(
+            "select instagram_user_id from public.member_profiles"
+        ).fetchone()[0], "123")
         self.assertEqual(self.connection.execute("select count(*) from public.member_profiles").fetchone()[0], 1)
 
     def test_no_reels_still_allows_sign_in(self):
