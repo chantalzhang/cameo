@@ -1,0 +1,286 @@
+[
+  {
+    "username": "thefashionguitar",
+    "category": "fashion",
+    "roles": [
+      "fashion_creator_stylist"
+    ]
+  },
+  {
+    "username": "alyssainthecity",
+    "category": "fashion",
+    "roles": [
+      "fashion_creator_stylist"
+    ]
+  },
+  {
+    "username": "venetialamanna",
+    "category": "fashion",
+    "roles": [
+      "fashion_creator_stylist"
+    ]
+  },
+  {
+    "username": "alysilverio",
+    "category": "fashion",
+    "roles": [
+      "fashion_creator_stylist"
+    ]
+  },
+  {
+    "username": "susanfangofficial",
+    "category": "fashion",
+    "roles": [
+      "fashion_designer"
+    ]
+  },
+  {
+    "username": "yussefdayes",
+    "category": "music_audio",
+    "roles": [
+      "musician"
+    ]
+  },
+  {
+    "username": "tommisch",
+    "category": "music_audio",
+    "roles": [
+      "musician",
+      "music_producer"
+    ]
+  },
+  {
+    "username": "mononeon",
+    "category": "music_audio",
+    "roles": [
+      "musician"
+    ]
+  },
+  {
+    "username": "rachelkcollier",
+    "category": "music_audio",
+    "roles": [
+      "musician",
+      "music_producer"
+    ]
+  },
+  {
+    "username": "andrewismusic",
+    "category": "music_audio",
+    "roles": [
+      "musician",
+      "music_producer"
+    ]
+  },
+  {
+    "username": "rubberlegz",
+    "category": "dance_performance",
+    "roles": [
+      "dancer"
+    ]
+  },
+  {
+    "username": "mariepoppinsdancer",
+    "category": "dance_performance",
+    "roles": [
+      "dancer"
+    ]
+  },
+  {
+    "username": "poppinjohnsbk",
+    "category": "dance_performance",
+    "roles": [
+      "dancer"
+    ]
+  },
+  {
+    "username": "janelleginestra",
+    "category": "dance_performance",
+    "roles": [
+      "dancer"
+    ]
+  },
+  {
+    "username": "brianpuspos",
+    "category": "dance_performance",
+    "roles": [
+      "dancer"
+    ]
+  },
+  {
+    "username": "juliatrotti",
+    "category": "photo_film",
+    "roles": [
+      "photographer"
+    ]
+  },
+  {
+    "username": "mangostreetlab",
+    "category": "photo_film",
+    "roles": [
+      "photographer",
+      "filmmaker"
+    ]
+  },
+  {
+    "username": "daniel.schiffer",
+    "category": "photo_film",
+    "roles": [
+      "filmmaker"
+    ]
+  },
+  {
+    "username": "aidinrobbins",
+    "category": "photo_film",
+    "roles": [
+      "filmmaker"
+    ]
+  },
+  {
+    "username": "lizziepeirce",
+    "category": "photo_film",
+    "roles": [
+      "photographer",
+      "filmmaker"
+    ]
+  },
+  {
+    "username": "northborders",
+    "category": "photo_film",
+    "roles": [
+      "photographer"
+    ]
+  },
+  {
+    "username": "evanranft",
+    "category": "photo_film",
+    "roles": [
+      "photographer"
+    ]
+  },
+  {
+    "username": "ianhubertz",
+    "category": "visual_art_animation",
+    "roles": [
+      "animator_3d",
+      "filmmaker"
+    ]
+  },
+  {
+    "username": "rogerkilimanjaro",
+    "category": "visual_art_animation",
+    "roles": [
+      "animator_3d"
+    ]
+  },
+  {
+    "username": "blakekathryn",
+    "category": "visual_art_animation",
+    "roles": [
+      "animator_3d",
+      "visual_artist"
+    ]
+  },
+  {
+    "username": "fvckrender",
+    "category": "visual_art_animation",
+    "roles": [
+      "animator_3d",
+      "visual_artist"
+    ]
+  },
+  {
+    "username": "mcbess",
+    "category": "visual_art_animation",
+    "roles": [
+      "illustrator"
+    ]
+  },
+  {
+    "username": "zach.lieberman",
+    "category": "creative_coding",
+    "roles": [
+      "creative_coder",
+      "visual_artist"
+    ]
+  },
+  {
+    "username": "andreasgysin",
+    "category": "creative_coding",
+    "roles": [
+      "creative_coder",
+      "visual_artist"
+    ]
+  },
+  {
+    "username": "tim_rodenbroeker",
+    "category": "creative_coding",
+    "roles": [
+      "creative_coder"
+    ]
+  },
+  {
+    "username": "davebeesbombs",
+    "category": "creative_coding",
+    "roles": [
+      "creative_coder",
+      "animator_3d"
+    ]
+  },
+  {
+    "username": "lahbco",
+    "category": "food",
+    "roles": [
+      "chef"
+    ]
+  },
+  {
+    "username": "chez.jorge",
+    "category": "food",
+    "roles": [
+      "chef"
+    ]
+  },
+  {
+    "username": "georginahayden",
+    "category": "food",
+    "roles": [
+      "chef"
+    ]
+  },
+  {
+    "username": "bettinas_kitchen",
+    "category": "food",
+    "roles": [
+      "chef"
+    ]
+  },
+  {
+    "username": "the_bananadiaries",
+    "category": "food",
+    "roles": [
+      "chef"
+    ]
+  },
+  {
+    "username": "breadbyelise",
+    "category": "food",
+    "roles": [
+      "chef"
+    ]
+  },
+  {
+    "username": "constellationinspiration",
+    "category": "food",
+    "roles": [
+      "chef"
+    ]
+  },
+  {
+    "username": "jessiesheehanbakes",
+    "category": "food",
+    "roles": [
+      "chef"
+    ]
+  }
+]

@@ -1,15 +1,28 @@
 import os
+from typing import Annotated
+from urllib.parse import urlsplit
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import Depends, FastAPI, HTTPException, Query
+from fastapi.middleware.cors import CORSMiddleware
 import psycopg
 from psycopg.conninfo import conninfo_to_dict
 from psycopg.rows import dict_row
 
-from backend.auth import router as auth_router
+from backend.auth import AuthUser, get_current_user, router as auth_router
+from backend.instagram import read_profile, router as instagram_router
+from backend.sessions import database
+from backend.matches import router as matches_router
 
 
 app = FastAPI(title="CAMEO")
 app.include_router(auth_router)
+app.include_router(instagram_router)
+app.include_router(matches_router)
+if app_url := os.environ.get("CAMEO_APP_URL"):
+    parsed = urlsplit(app_url)
+    app.add_middleware(CORSMiddleware, allow_origins=[f"{parsed.scheme}://{parsed.netloc}"],
+                       allow_credentials=True, allow_methods=["GET", "PATCH", "POST"],
+                       allow_headers=["Content-Type", "Authorization"])
 
 
 @app.get("/health")
@@ -20,6 +33,10 @@ def health():
 @app.get("/feed")
 def feed(limit: int = Query(20, ge=1, le=100), offset: int = Query(0, ge=0),
          roles: list[str] = Query(default=[]), styles: list[str] = Query(default=[])) -> list[dict]:
+    return load_feed(limit, offset, roles, styles)
+
+
+def load_feed(limit, offset, roles, styles, member_id=None):
     database_url = os.environ.get("DATABASE_URL", "").strip()
     if not database_url:
         raise HTTPException(status_code=503, detail="Feed unavailable.")
@@ -54,13 +71,34 @@ def feed(limit: int = Query(20, ge=1, le=100), offset: int = Query(0, ge=0),
                        p.published_at, p.duration_seconds, p.transcript,
                        json_build_object(
                            'username', c.username, 'name', c.name, 'profile_url', c.profile_url,
-                           'bio', c.bio, 'website', c.website, 'category', c.category
+                           'bio', c.bio, 'website', c.website, 'category', c.category,
+                           'member_id', (select id from public.member_profiles where creator_id = c.id)
                        ) as creator
                 from public.posts p join public.creators c on c.id = p.creator_id
                 join creator_scores scores on scores.id = c.id
+                where (%s::uuid is null or c.id <> (
+                    select creator_id from public.member_profiles where id = %s
+                ))
                 order by scores.complementary desc, scores.shared_styles desc,
                          p.published_at desc nulls last, p.id desc
                 limit %s offset %s
-            """, (roles, styles, limit, offset)).fetchall()
+            """, (roles, styles, member_id, member_id, limit, offset)).fetchall()
     except psycopg.Error:
         raise HTTPException(status_code=503, detail="Feed unavailable.") from None
+
+
+@app.get("/me/feed")
+def member_feed(user: Annotated[AuthUser, Depends(get_current_user)],
+                limit: int = Query(20, ge=1, le=100), offset: int = Query(0, ge=0)):
+    with database() as connection:
+        profile = read_profile(connection, user.id)
+    return load_feed(limit, offset, profile["roles"], profile["styles"], user.id)
+
+
+@app.get("/catalog")
+def catalog():
+    with database() as connection:
+        return {
+            "roles": connection.execute("select slug, label from public.creative_roles order by label").fetchall(),
+            "styles": connection.execute("select slug, label from public.creative_styles order by label").fetchall(),
+        }
