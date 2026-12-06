@@ -46,7 +46,6 @@ function Reel({ reel, creator, active, nearby, muted, setMuted, suspended, liked
   const [userPaused, setUserPaused] = useState(false)
   const [autoplayBlocked, setAutoplayBlocked] = useState(false)
   const [unavailable, setUnavailable] = useState(false)
-  const [embedOpen, setEmbedOpen] = useState(false)
   const reduceMotion = useReducedMotion()
   const shouldPlay = active && !suspended && !userPaused
 
@@ -80,9 +79,6 @@ function Reel({ reel, creator, active, nearby, muted, setMuted, suspended, liked
     tapTimer.current = undefined
   }, [active, suspended])
 
-  useEffect(() => {
-    if (!active || suspended) setEmbedOpen(false)
-  }, [active, suspended])
 
   function togglePlayback() {
     const video = videoRef.current
@@ -163,29 +159,20 @@ function Reel({ reel, creator, active, nearby, muted, setMuted, suspended, liked
       {unavailable && <p className="feed-unavailable" role="status">Video unavailable</p>}
 
       {!reel.videoUrl && (
-        active && !suspended && embedOpen && reel.embedUrl ? (
-          <>
-            <iframe
-              className="feed-live-player"
-              src={reel.embedUrl}
-              title={`${sourceLabel} reel by ${creator.handle}`}
-              allow="encrypted-media; picture-in-picture; fullscreen"
-              sandbox="allow-scripts allow-same-origin allow-popups"
-              allowFullScreen
-            />
-            <button className="feed-live-close" type="button" onClick={() => setEmbedOpen(false)} aria-label="Close player">
-              <X size={18} aria-hidden="true" />
-            </button>
-          </>
+        active && !suspended && reel.embedUrl ? (
+          <iframe
+            className="feed-live-player"
+            src={reel.embedUrl}
+            title={`${sourceLabel} reel by ${creator.handle}`}
+            allow="encrypted-media; picture-in-picture; fullscreen"
+            sandbox="allow-scripts allow-same-origin allow-popups"
+            allowFullScreen
+          />
         ) : (
           <div className="feed-live-preview">
             <span className="feed-details-meta">{sourceLabel}</span>
             {reel.caption && <p>{reel.caption}</p>}
-            {reel.embedUrl ? (
-              <button className="feed-live-action" type="button" onClick={() => setEmbedOpen(true)}>
-                <Play size={16} aria-hidden="true" /> Play {sourceLabel} reel
-              </button>
-            ) : reel.sourceUrl ? (
+            {reel.sourceUrl ? (
               <a className="feed-live-action" href={reel.sourceUrl} target="_blank" rel="noreferrer">
                 View on {sourceLabel}
               </a>
