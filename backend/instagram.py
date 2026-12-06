@@ -18,7 +18,7 @@ from scripts.tag_creator import tag_creator
 
 router = APIRouter()
 STATE_COOKIE = "cameo_instagram_state"
-GRAPH = "https://graph.instagram.com/v27.0"
+GRAPH = "https://graph.facebook.com/v27.0"
 SESSION_SECONDS = 7 * 24 * 60 * 60
 
 
@@ -56,36 +56,35 @@ def provider_json(request):
         raise HTTPException(502, "Instagram request failed. Please sign in again.") from None
 
 
-def single_result(result):
-    # Meta documents both direct objects and a single-object data array.
-    if "data" in result:
-        data = result["data"]
-        if not isinstance(data, list) or len(data) != 1 or not isinstance(data[0], dict):
-            raise HTTPException(502, "Invalid Instagram response.")
-        return data[0]
-    return result
-
-
 def instagram_identity(code):
-    payload = urlencode({
-        "client_id": setting("INSTAGRAM_APP_ID"),
-        "client_secret": setting("INSTAGRAM_APP_SECRET"),
-        "grant_type": "authorization_code",
+    token = provider_json(URLRequest(f"{GRAPH}/oauth/access_token?" + urlencode({
+        "client_id": setting("META_APP_ID"),
+        "client_secret": setting("META_APP_SECRET"),
         "redirect_uri": app_url("INSTAGRAM_REDIRECT_URI"),
         "code": code,
-    }).encode()
-    token = single_result(provider_json(URLRequest(
-        "https://api.instagram.com/oauth/access_token", data=payload,
-        headers={"Content-Type": "application/x-www-form-urlencoded"}, method="POST",
-    ))).get("access_token")
+    }))).get("access_token")
     if not isinstance(token, str) or not token:
         raise HTTPException(502, "Invalid Instagram response.")
     headers = {"Authorization": f"Bearer {token}"}
-    profile = single_result(provider_json(URLRequest(
-        f"{GRAPH}/me?fields=user_id,username,name", headers=headers,
-    )))
-    if not profile.get("user_id") or not isinstance(profile.get("username"), str) or not profile["username"]:
+    # /me is a business system user, not the Instagram account being connected.
+    assigned = provider_json(URLRequest(
+        f"{GRAPH}/me/assigned_instagram_accounts?fields=id,username&limit=2", headers=headers,
+    ))
+    accounts = assigned.get("data")
+    if not isinstance(accounts, list) or any(not isinstance(account, dict) for account in accounts):
+        raise HTTPException(502, "Invalid Instagram account response.")
+    if len(accounts) != 1 or assigned.get("paging", {}).get("next"):
+        raise HTTPException(409, "Choose exactly one Instagram account and reconnect.")
+    account_id = str(accounts[0].get("id", ""))
+    if not account_id.isascii() or not account_id.isdigit():
+        raise HTTPException(502, "Invalid Instagram account response.")
+    profile = provider_json(URLRequest(
+        f"{GRAPH}/{account_id}?fields=id,username,name", headers=headers,
+    ))
+    if (str(profile.get("id", "")) != account_id
+            or not isinstance(profile.get("username"), str) or not profile["username"]):
         raise HTTPException(502, "Invalid Instagram profile.")
+    profile["user_id"] = profile.pop("id")
     media = provider_json(URLRequest(
         f"{GRAPH}/{profile['user_id']}/media?" + urlencode({
             "fields": "media_product_type,permalink,caption,timestamp", "limit": 25,
@@ -117,18 +116,18 @@ def instagram_identity(code):
 def start():
     redirect_uri = app_url("INSTAGRAM_REDIRECT_URI")
     app_url("CAMEO_APP_URL")
-    setting("INSTAGRAM_APP_SECRET")
-    client_id = setting("INSTAGRAM_APP_ID")
+    setting("META_APP_SECRET")
+    client_id = setting("META_APP_ID")
+    config_id = setting("INSTAGRAM_CONFIG_ID")
     state = secrets.token_urlsafe(32)
     with database() as connection:
         connection.execute("delete from public.login_states where expires_at <= now()")
         connection.execute("""
             insert into public.login_states values (%s, now() + interval '10 minutes')
         """, (token_hash(state),))
-    response = RedirectResponse("https://www.instagram.com/oauth/authorize?" + urlencode({
-        "client_id": client_id, "redirect_uri": redirect_uri,
-        "response_type": "code", "scope": "instagram_business_basic", "state": state,
-        "enable_fb_login": "0",
+    response = RedirectResponse("https://www.facebook.com/dialog/oauth?" + urlencode({
+        "client_id": client_id, "config_id": config_id, "redirect_uri": redirect_uri,
+        "response_type": "code", "state": state, "prompt": "login",
     }), status_code=302)
     response.set_cookie(STATE_COOKIE, state, max_age=600, httponly=True,
                         secure=redirect_uri.startswith("https:"), samesite="lax",

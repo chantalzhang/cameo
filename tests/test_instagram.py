@@ -19,7 +19,7 @@ from scripts.tag_creator import tag_creator
 
 
 ENV = {
-    "INSTAGRAM_APP_ID": "demo-app", "INSTAGRAM_APP_SECRET": "demo-secret",
+    "META_APP_ID": "demo-app", "META_APP_SECRET": "demo-secret", "INSTAGRAM_CONFIG_ID": "demo-config",
     "INSTAGRAM_REDIRECT_URI": "https://testserver/auth/instagram/callback",
     "CAMEO_APP_URL": "https://testserver/",
 }
@@ -34,26 +34,44 @@ class InstagramProviderTests(unittest.TestCase):
         self.urlopen = self.enterContext(patch("backend.instagram.urlopen"))
 
     def responses(self, token, profile, media):
-        self.urlopen.side_effect = [io.StringIO(json.dumps(item)) for item in (token, profile, media)]
+        accounts = {"data": [{"id": "123", "username": "demo"}]}
+        self.urlopen.side_effect = [io.StringIO(json.dumps(item)) for item in (token, accounts, profile, media)]
 
-    def test_documented_response_shapes_and_minimal_scope(self):
-        for wrapped in (False, True):
-            with self.subTest(wrapped=wrapped):
-                token = {"access_token": "private-token"}
-                profile = {"user_id": "123", "username": "demo", "name": "Demo"}
-                self.responses({"data": [token]} if wrapped else token,
-                               {"data": [profile]} if wrapped else profile,
-                               {"data": [{"media_product_type": "FEED"}, MEDIA]})
-                actual, posts = instagram_identity("one-use-code")
-                self.assertEqual(actual, profile)
-                self.assertEqual([p["id"] for p in posts], ["OWN_REEL"])
-                calls = self.urlopen.call_args_list[-3:]
-                self.assertNotIn("private-token", repr(posts))
-                self.assertTrue(all("private-token" not in c.args[0].full_url for c in calls))
-                payload = parse_qs(calls[0].args[0].data.decode())
-                self.assertEqual(payload["grant_type"], ["authorization_code"])
-                self.assertEqual(payload["client_secret"], ["demo-secret"])
-                self.assertEqual(calls[1].args[0].get_header("Authorization"), "Bearer private-token")
+    def test_unified_login_uses_the_assigned_instagram_identity(self):
+        profile = {"id": "123", "username": "demo", "name": "Demo"}
+        self.responses({"access_token": "private-token"}, profile,
+                       {"data": [{"media_product_type": "FEED"}, MEDIA]})
+        actual, posts = instagram_identity("one-use-code")
+        self.assertEqual(actual, {"user_id": "123", "username": "demo", "name": "Demo"})
+        self.assertEqual([p["id"] for p in posts], ["OWN_REEL"])
+        calls = self.urlopen.call_args_list
+        self.assertEqual(len(calls), 4)
+        self.assertNotIn("private-token", repr(posts))
+        self.assertTrue(all("private-token" not in c.args[0].full_url for c in calls))
+        self.assertTrue(all(urlsplit(c.args[0].full_url).netloc == "graph.facebook.com" for c in calls))
+        payload = parse_qs(urlsplit(calls[0].args[0].full_url).query)
+        self.assertEqual(payload["client_secret"], ["demo-secret"])
+        self.assertEqual(payload["redirect_uri"], [ENV["INSTAGRAM_REDIRECT_URI"]])
+        self.assertIn("/me/assigned_instagram_accounts?", calls[1].args[0].full_url)
+        self.assertIn("/123?", calls[2].args[0].full_url)
+        self.assertEqual(calls[1].args[0].get_header("Authorization"), "Bearer private-token")
+
+    def test_zero_or_multiple_accounts_are_not_silently_selected(self):
+        for accounts in ({"data": []}, {"data": [{"id": "123"}, {"id": "456"}]},
+                         {"data": [{"id": "123"}], "paging": {"next": "another-page"}}):
+            self.urlopen.side_effect = [io.StringIO(json.dumps(item)) for item in
+                                       ({"access_token": "token"}, accounts)]
+            with self.assertRaises(HTTPException) as error:
+                instagram_identity("code")
+            self.assertEqual(error.exception.status_code, 409)
+
+    def test_invalid_assigned_account_is_rejected(self):
+        for accounts in ({"data": "bad"}, {"data": ["bad"]}, {"data": [{"id": "../me"}]}):
+            self.urlopen.side_effect = [io.StringIO(json.dumps(item)) for item in
+                                       ({"access_token": "token"}, accounts)]
+            with self.assertRaises(HTTPException) as error:
+                instagram_identity("code")
+            self.assertEqual(error.exception.status_code, 502)
 
     def test_errors_are_redacted(self):
         self.urlopen.side_effect = HTTPError("https://api.instagram.com", 400, "private-token", {}, None)
@@ -65,8 +83,9 @@ class InstagramProviderTests(unittest.TestCase):
     def test_bad_profile_media_and_permalinks_fail_closed(self):
         for profile, media in (
             ({"username": "demo"}, {"data": []}),
-            ({"user_id": "123", "username": "demo"}, {"data": "bad"}),
-            ({"user_id": "123", "username": "demo"}, {"data": [{**MEDIA, "permalink": "https://evil.example/reel/ID/"}]}),
+            ({"id": "456", "username": "demo"}, {"data": []}),
+            ({"id": "123", "username": "demo"}, {"data": "bad"}),
+            ({"id": "123", "username": "demo"}, {"data": [{**MEDIA, "permalink": "https://evil.example/reel/ID/"}]}),
         ):
             self.responses({"access_token": "token"}, profile, media)
             with self.assertRaises(HTTPException) as error:
@@ -82,10 +101,11 @@ class InstagramProviderTests(unittest.TestCase):
         self.urlopen.assert_not_called()
 
     def test_missing_config_never_contacts_database(self):
-        with patch.dict(os.environ, {"INSTAGRAM_APP_ID": ""}), TestClient(app) as client:
-            with patch("backend.instagram.database") as database:
-                self.assertEqual(client.get("/auth/instagram/start").status_code, 503)
-                database.assert_not_called()
+        for key in ("META_APP_ID", "META_APP_SECRET", "INSTAGRAM_CONFIG_ID"):
+            with self.subTest(key=key), patch.dict(os.environ, {key: ""}), TestClient(app) as client:
+                with patch("backend.instagram.database") as database:
+                    self.assertEqual(client.get("/auth/instagram/start").status_code, 503)
+                    database.assert_not_called()
 
 
 @unittest.skipUnless(os.environ.get("TEST_DATABASE_URL"), "Needs a disposable PostgreSQL database")
@@ -103,12 +123,15 @@ class InstagramDatabaseTests(unittest.TestCase):
         self.urlopen = self.enterContext(patch("backend.instagram.urlopen", side_effect=self.provider))
 
     def provider(self, request, **kwargs):
-        if request.full_url == "https://api.instagram.com/oauth/access_token":
-            result = {"data": [{"access_token": "private-provider-token"}]}
-        elif "/me?" in request.full_url:
-            result = {"data": [self.identity]}
-        else:
+        path = urlsplit(request.full_url).path
+        if path.endswith("/oauth/access_token"):
+            result = {"access_token": "private-provider-token"}
+        elif path.endswith("/me/assigned_instagram_accounts"):
+            result = {"data": [{"id": self.identity["user_id"], "username": self.identity["username"]}]}
+        elif path.endswith("/media"):
             result = {"data": self.media}
+        else:
+            result = {"id": self.identity["user_id"], "username": self.identity["username"], "name": self.identity["name"]}
         return io.StringIO(json.dumps(result))
 
     def start(self, client=None):
@@ -118,7 +141,12 @@ class InstagramDatabaseTests(unittest.TestCase):
         self.assertIn("HttpOnly", response.headers["set-cookie"])
         self.assertIn("Secure", response.headers["set-cookie"])
         query = parse_qs(urlsplit(response.headers["location"]).query)
-        self.assertEqual(query["scope"], ["instagram_business_basic"])
+        self.assertEqual(urlsplit(response.headers["location"]).netloc, "www.facebook.com")
+        self.assertEqual(query["config_id"], [ENV["INSTAGRAM_CONFIG_ID"]])
+        self.assertEqual(query["client_id"], [ENV["META_APP_ID"]])
+        self.assertEqual(query["prompt"], ["login"])
+        self.assertNotIn("scope", query)
+        self.assertNotIn("client_secret", query)
         return query["state"][0]
 
     def login(self, client=None):
