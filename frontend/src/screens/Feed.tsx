@@ -165,7 +165,7 @@ function Reel({ reel, creator, active, nearby, muted, setMuted, suspended, liked
               className="feed-live-player"
               src={reel.embedUrl}
               title={`${sourceLabel} reel by ${creator.handle}`}
-              allow="encrypted-media; picture-in-picture; fullscreen"
+              allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
               sandbox="allow-scripts allow-same-origin allow-popups"
               allowFullScreen
               scrolling="no"

@@ -21,6 +21,7 @@ interface LiveFeedPost {
   transcript?: string | null
   playback_url?: string | null
   poster_url?: string | null
+  inline_playable?: boolean | null
   liked?: boolean
   reason?: string | null
   recommendation?: FeedDiscoverySignals | null
@@ -81,7 +82,7 @@ function embedFor(platform: Platform, source?: URL) {
     return post ? `https://www.instagram.com/${post[1] === 'p' ? 'p' : 'reel'}/${post[2]}/embed/` : undefined
   }
   const videoId = source.pathname.match(/^\/@[^/]+\/video\/(\d+)\/?$/)?.[1]
-  return videoId ? `https://www.tiktok.com/player/v1/${videoId}` : undefined
+  return videoId ? `https://www.tiktok.com/player/v1/${videoId}?autoplay=1&muted=1` : undefined
 }
 
 function recommendationReason(row: LiveFeedPost) {
@@ -121,7 +122,7 @@ function toEntry(row: LiveFeedPost): LiveReelEntry[] {
       videoUrl: mediaUrl(row.playback_url),
       poster: mediaUrl(row.poster_url),
       sourceUrl: source?.href,
-      embedUrl: embedFor(row.platform, source),
+      embedUrl: row.inline_playable === false ? undefined : embedFor(row.platform, source),
     },
     creator: {
       id: memberId || `${row.platform}:${username.toLowerCase()}`,

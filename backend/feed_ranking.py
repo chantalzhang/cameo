@@ -64,7 +64,7 @@ MEMBER_FEED = """
     )
     select p.id, 'instagram' as platform, p.url, p.caption,
            p.hashtags, p.mentions, p.tagged_users, p.coauthors,
-           p.published_at, p.duration_seconds, p.transcript,
+           p.published_at, p.duration_seconds, p.transcript, post_embed.inline_playable,
            json_build_object(
                'username', c.username, 'name', c.name, 'profile_url', c.profile_url,
                'bio', c.bio, 'website', c.website, 'category', c.category,
@@ -83,9 +83,15 @@ MEMBER_FEED = """
     left join creator_scores scores on scores.creator_id = c.id
     left join liked_creators liked on liked.creator_id = c.id
     cross join preferences prefs
+    cross join lateral (
+        select (to_jsonb(p)->>'inline_playable')::boolean as inline_playable
+    ) post_embed
     where candidate.id is distinct from prefs.member_id
       and p.id <> all(%s::text[])
-    order by coalesce(scores.complementary, false) desc, coalesce(scores.shared_styles, 0) desc,
+      and (not %s or post_embed.inline_playable is true)
+    order by case when post_embed.inline_playable is true then 0
+                  when post_embed.inline_playable is null then 1 else 2 end,
+             coalesce(scores.complementary, false) desc, coalesce(scores.shared_styles, 0) desc,
              coalesce(scores.affinity, 0) desc, p.published_at desc nulls last, p.id desc
     limit %s offset %s
 """

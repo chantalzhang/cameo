@@ -1,6 +1,6 @@
 # Match trailer handoff
 
-Apply `supabase/migrations/20261206100000_add_match_trailers.sql` before setting `CAMEO_TRAILERS_ENABLED=true` on the API. Set `CAMEO_TRAILER_WORKER_TOKEN` to a private, randomly generated bearer token shared only with the worker. The feature defaults to off. With it off, the API leaves matching unchanged, reads and writes no trailer rows, returns `trailer: null` from `GET /matches`, and disables worker routes.
+Apply `supabase/migrations/20261206100500_add_match_trailers.sql` before setting `CAMEO_TRAILERS_ENABLED=true` on the API. Set `CAMEO_TRAILER_WORKER_TOKEN` to a private, randomly generated bearer token shared only with the worker. The feature defaults to off. With it off, the API leaves matching unchanged, reads and writes no trailer rows, returns `trailer: null` from `GET /matches`, and disables worker routes.
 
 Each new mutual match enqueues one trailer row in the transaction that creates the match. Existing matches keep their current trailer state, including `null` for matches with no job. The authenticated matches API returns one of these values per match.
 

@@ -39,11 +39,12 @@ def health():
 
 @app.get("/feed")
 def feed(limit: int = Query(20, ge=1, le=100), offset: int = Query(0, ge=0),
-         roles: list[str] = Query(default=[]), styles: list[str] = Query(default=[])) -> list[dict]:
-    return load_feed(limit, offset, roles, styles)
+         roles: list[str] = Query(default=[]), styles: list[str] = Query(default=[]),
+         inline_only: bool = Query(False)) -> list[dict]:
+    return load_feed(limit, offset, roles, styles, inline_only=inline_only)
 
 
-def load_feed(limit, offset, roles, styles, member_id=None):
+def load_feed(limit, offset, roles, styles, member_id=None, inline_only=False):
     database_url = os.environ.get("DATABASE_URL", "").strip()
     if not database_url:
         raise HTTPException(status_code=503, detail="Feed unavailable.")
@@ -76,6 +77,7 @@ def load_feed(limit, offset, roles, styles, member_id=None):
                 select p.id, 'instagram' as platform, p.url, p.caption,
                        p.hashtags, p.mentions, p.tagged_users, p.coauthors,
                        p.published_at, p.duration_seconds, p.transcript,
+                       post_embed.inline_playable,
                        json_build_object(
                            'username', c.username, 'name', c.name, 'profile_url', c.profile_url,
                            'bio', c.bio, 'website', c.website, 'category', c.category,
@@ -83,13 +85,22 @@ def load_feed(limit, offset, roles, styles, member_id=None):
                        ) as creator
                 from public.posts p join public.creators c on c.id = p.creator_id
                 join creator_scores scores on scores.id = c.id
+                cross join lateral (
+                    select (to_jsonb(p)->>'inline_playable')::boolean as inline_playable
+                ) post_embed
                 where (%s::uuid is null or c.id <> (
                     select creator_id from public.member_profiles where id = %s
                 ))
-                order by scores.complementary desc, scores.shared_styles desc,
+                and (not %s or post_embed.inline_playable is true)
+                order by case
+                             when post_embed.inline_playable is true then 0
+                             when post_embed.inline_playable is null then 1
+                             else 2
+                         end asc,
+                         scores.complementary desc, scores.shared_styles desc,
                          p.published_at desc nulls last, p.id desc
                 limit %s offset %s
-            """, (roles, styles, member_id, member_id, limit, offset)).fetchall()
+            """, (roles, styles, member_id, member_id, inline_only, limit, offset)).fetchall()
     except psycopg.Error:
         raise HTTPException(status_code=503, detail="Feed unavailable.") from None
 
@@ -97,11 +108,12 @@ def load_feed(limit, offset, roles, styles, member_id=None):
 @app.get("/me/feed")
 def member_feed(user: Annotated[AuthUser, Depends(get_current_user)], response: Response,
                 limit: int = Query(20, ge=1, le=100), offset: int = Query(0, ge=0),
-                exclude: list[FeedPostId] = Query(default=[], max_length=100)):
+                exclude: list[FeedPostId] = Query(default=[], max_length=100),
+                inline_only: bool = Query(False)):
     with database() as connection:
         profile = read_profile(connection, user.id)
         items = connection.execute(
-            MEMBER_FEED, (user.id, profile["roles"], profile["styles"], exclude, limit, offset),
+            MEMBER_FEED, (user.id, profile["roles"], profile["styles"], exclude, inline_only, limit, offset),
         ).fetchall()
     response.headers["Cache-Control"] = "private, no-store"
     return items
