@@ -2,7 +2,7 @@ from uuid import UUID
 
 from psycopg.rows import dict_row
 
-from test_matches import MemberDatabaseCase
+from test_matches import MemberDatabaseCase, ORIGIN
 from worker.remix_worker import claim_next_job
 
 
@@ -41,7 +41,39 @@ class RemixDatabaseTests(MemberDatabaseCase):
         self.assertEqual(self.clients[0].get(path + "/video").content, payload)
         self.assertEqual(self.clients[0].get("/matches").json()[0]["trailer"]["status"], "ready")
 
-    def test_video_tables_are_private_and_member_deletion_cascades(self):
+    def test_mutual_connections_and_follower_fallback(self):
+        self.match()
+        for member_id in self.ids[:2]:
+            self.connection.execute(
+                "insert into public.member_connections (member_id, connected_member_id) values (%s, %s)",
+                (member_id, self.ids[2]),
+            )
+        response = self.clients[0].get("/matches")
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()[0]["mutual"]["member_id"], str(self.ids[2]))
+        self.connection.execute("delete from public.member_connections")
+        for member_id in self.ids[:2]:
+            self.connection.execute("""
+                insert into public.member_social_followers (member_id, platform, follower_username)
+                values (%s, 'instagram', 'fictional_follower')
+            """, (member_id,))
+        mutual = self.clients[0].get("/matches").json()[0]["mutual"]
+        self.assertEqual(mutual["username"], "fictional_follower")
+        self.assertIsNone(mutual["member_id"])
+
+    def test_location_update_and_empty_member_feed(self):
+        response = self.clients[0].post("/me/location", headers=ORIGIN,
+                                        json={"latitude": 0, "longitude": 0, "label": "Synthetic location"})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertTrue(response.json()["updated"])
+        self.assertEqual(self.connection.execute(
+            "select latitude, longitude from public.member_profiles where id = %s", (self.ids[0],)
+        ).fetchone(), (0, 0))
+        response = self.clients[0].get("/me/feed")
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json(), [])
+
+    def test_restored_tables_are_private_and_member_deletion_cascades(self):
         tables = ["member_source_videos", "member_video_sync_jobs", "remix_jobs",
                   "member_connections", "member_social_followers"]
         private = self.connection.execute(

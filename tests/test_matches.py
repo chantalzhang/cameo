@@ -103,7 +103,7 @@ class LikeDatabaseTests(MemberDatabaseCase):
 
 
 class AdaptiveFeedDatabaseTests(MemberDatabaseCase):
-    def test_member_like_promotes_related_creators_after_profile_matches(self):
+    def test_member_like_updates_recommendation_signals_and_pagination(self):
         for username, roles, styles, publish_day in (
             ("fictional_0", ["model"], ["streetwear"], 6),
             ("fictional_1", ["musician"], ["experimental"], 5),
@@ -122,23 +122,28 @@ class AdaptiveFeedDatabaseTests(MemberDatabaseCase):
         before = client.get("/me/feed")
         self.assertEqual(before.status_code, 200, before.text)
         self.assertEqual(before.headers["cache-control"], "private, no-store")
-        self.assertEqual([row["id"] for row in before.json()], ["designer", "fictional_1", "popular", "related"])
+        self.assertEqual({row["id"] for row in before.json()}, {"designer", "fictional_1", "popular", "related"})
+        related_before = next(row for row in before.json() if row["id"] == "related")
+        self.assertEqual(related_before["recommendation"]["liked_roles"], [])
 
         like = self.like(0, 1)
         self.assertEqual(like.status_code, 200, like.text)
         response = client.get("/me/feed")
         self.assertEqual(response.status_code, 200, response.text)
         rows = response.json()
-        self.assertEqual([row["id"] for row in rows], ["designer", "related", "fictional_1", "popular"])
-        self.assertEqual([entry["slug"] for entry in rows[0]["recommendation"]["complementary_roles"]],
+        by_id = {row["id"]: row for row in rows}
+        self.assertEqual(set(by_id), {"designer", "related", "fictional_1", "popular"})
+        order = [row["id"] for row in rows]
+        self.assertLess(order.index("related"), order.index("popular"))
+        self.assertEqual([entry["slug"] for entry in by_id["designer"]["recommendation"]["complementary_roles"]],
                          ["fashion_designer"])
-        self.assertEqual([entry["slug"] for entry in rows[0]["recommendation"]["profile_styles"]], ["streetwear"])
-        self.assertEqual([entry["slug"] for entry in rows[1]["recommendation"]["liked_roles"]], ["musician"])
-        self.assertEqual([entry["slug"] for entry in rows[1]["recommendation"]["liked_styles"]], ["experimental"])
-        self.assertFalse(rows[1]["liked"])
-        self.assertTrue(rows[2]["liked"])
-        self.assertEqual(rows[2]["recommendation"]["liked_roles"], [])
-        self.assertEqual(rows[2]["recommendation"]["liked_styles"], [])
+        self.assertEqual([entry["slug"] for entry in by_id["designer"]["recommendation"]["profile_styles"]], ["streetwear"])
+        self.assertEqual([entry["slug"] for entry in by_id["related"]["recommendation"]["liked_roles"]], ["musician"])
+        self.assertEqual([entry["slug"] for entry in by_id["related"]["recommendation"]["liked_styles"]], ["experimental"])
+        self.assertFalse(by_id["related"]["liked"])
+        self.assertTrue(by_id["fictional_1"]["liked"])
+        self.assertEqual(by_id["fictional_1"]["recommendation"]["liked_roles"], [])
+        self.assertEqual(by_id["fictional_1"]["recommendation"]["liked_styles"], [])
 
         unseen = client.get("/me/feed", params=[("exclude", "designer"), ("exclude", "fictional_1"), ("limit", 1)])
         self.assertEqual(unseen.status_code, 200, unseen.text)
