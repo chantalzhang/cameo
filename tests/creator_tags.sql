@@ -48,7 +48,7 @@ end;
 $$;
 
 -- New creative fields can be added as data, without changing the schema.
-insert into public.creative_roles (slug, label) values ('musician', 'Musician');
+insert into public.creative_roles (slug, label) values ('game_designer', 'Game designer');
 insert into public.creative_styles (slug, label) values ('ambient', 'Ambient');
 
 create role cameo_tags_test nologin;

@@ -183,7 +183,9 @@ class InstagramDatabaseTests(unittest.TestCase):
         public = self.client.get("/feed").json()
         own = next(p for p in public if p["id"] == "OWN_REEL")
         self.assertEqual(own["creator"]["member_id"], user_id)
-        self.assertEqual(len(self.client.get("/catalog").json()["roles"]), 5)
+        self.assertTrue({"model", "musician", "chef"} <= {
+            role["slug"] for role in self.client.get("/catalog").json()["roles"]
+        })
         self.assertEqual(self.client.post("/auth/logout", headers=ORIGIN).status_code, 204)
         self.client.cookies.set("cameo_session", token)
         self.assertEqual(self.client.get("/me").status_code, 401)

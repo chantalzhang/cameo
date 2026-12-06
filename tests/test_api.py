@@ -137,6 +137,22 @@ class FeedDatabaseTests(unittest.TestCase):
         self.assertEqual(pages, model_feed)
         self.assertEqual(len({p["id"] for p in model_feed}), 4)
 
+    def test_cross_category_role_ranking(self):
+        for username, role in (("cook", "chef"), ("photo", "photographer"),
+                               ("music", "musician"), ("code", "creative_coder")):
+            import_posts(self.connection, [{
+                **POST, "id": username, "url": f"https://www.instagram.com/reel/{username}/",
+                "creator": {**POST["creator"], "username": username},
+            }])
+            tag_creator(self.connection, username, roles=[role])
+        cook = self.client.get("/feed?roles=chef")
+        music = self.client.get("/feed?roles=musician")
+        self.assertEqual(cook.status_code, 200)
+        self.assertEqual(music.status_code, 200)
+        self.assertEqual(cook.json()[0]["id"], "photo")
+        self.assertEqual(music.json()[0]["id"], "code")
+        self.assertEqual({p["id"] for p in cook.json()}, {p["id"] for p in music.json()})
+
     def test_unknown_role_or_style(self):
         for query in ("roles=unknown", "styles=unknown", "roles=model&roles=unknown"):
             with self.subTest(query=query):
