@@ -1,6 +1,7 @@
 import json
 import os
 import secrets
+import threading
 from typing import Annotated
 from urllib.error import URLError
 from urllib.parse import urlencode, urlsplit
@@ -12,6 +13,7 @@ from pydantic import BaseModel, Field
 
 from backend.auth import AuthUser, get_current_user
 from backend.sessions import SESSION_COOKIE, database, token_hash
+from backend.library import ingest_member_library
 from scripts.import_instagram import import_posts
 from scripts.tag_creator import tag_creator
 
@@ -20,6 +22,13 @@ router = APIRouter()
 STATE_COOKIE = "cameo_instagram_state"
 GRAPH = "https://graph.facebook.com/v27.0"
 SESSION_SECONDS = 7 * 24 * 60 * 60
+
+
+def _ingest_library(member_id, username, posts):
+    try:
+        ingest_member_library(member_id, username, posts)
+    except Exception:
+        return
 
 
 def setting(name):
@@ -87,7 +96,7 @@ def instagram_identity(code):
     profile["user_id"] = profile.pop("id")
     media = provider_json(URLRequest(
         f"{GRAPH}/{profile['user_id']}/media?" + urlencode({
-            "fields": "media_product_type,permalink,caption,timestamp", "limit": 25,
+            "fields": "media_product_type,permalink,caption,timestamp,media_url", "limit": 25,
         }), headers=headers,
     )).get("data")
     if not isinstance(media, list) or any(not isinstance(item, dict) for item in media):
@@ -100,14 +109,18 @@ def instagram_identity(code):
         parts = parsed.path.strip("/").split("/")
         if parsed.scheme != "https" or parsed.netloc not in ("www.instagram.com", "instagram.com") or len(parts) != 2 or parts[0] != "reel" or not parts[1]:
             raise HTTPException(502, "Invalid Instagram Reel URL.")
-        posts.append({
+        record = {
             "id": parts[1], "platform": "instagram",
             "url": f"https://www.instagram.com/reel/{parts[1]}/",
             "creator": {"username": profile["username"], "name": profile.get("name") or profile["username"],
                         "profile_url": f"https://www.instagram.com/{profile['username']}/"},
             "caption": item.get("caption") or "", "published_at": item.get("timestamp"),
-        })
-        if len(posts) == 3:
+        }
+        media_url = item.get("media_url")
+        if isinstance(media_url, str) and media_url.startswith("https://"):
+            record["media_url"] = media_url
+        posts.append(record)
+        if len(posts) == 20:
             break
     return profile, posts
 
@@ -190,6 +203,11 @@ def callback(request: Request, state: str = "", code: str = "", error: str = "")
         connection.execute("""
             insert into public.member_sessions values (%s, %s, now() + interval '7 days')
         """, (token_hash(session), member["id"]))
+        member_id = member["id"]
+    threading.Thread(
+        target=_ingest_library, args=(member_id, profile["username"], posts),
+        name="cameo-library", daemon=True,
+    ).start()
     response = RedirectResponse(destination, status_code=303)
     response.set_cookie(SESSION_COOKIE, session, max_age=SESSION_SECONDS, httponly=True,
                         secure=secure, samesite="lax")

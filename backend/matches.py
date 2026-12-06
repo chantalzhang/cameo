@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from backend.auth import AuthUser, get_current_user
 from backend.collaboration import generate_idea
 from backend.instagram import check_origin, read_profile
+from backend.remix_jobs import enqueue, kick
 from backend.sessions import database
 
 
@@ -95,7 +96,10 @@ def like(request: Request, body: LikeInput, user: CurrentUser):
                     select * from public.matches where member_a_id = %s and member_b_id = %s
                 """, pair).fetchone()
             idea = read_idea(connection, match["id"])
+            if created:
+                enqueue(connection, match["id"])
     if created:
+        kick(match["id"])
         try:
             idea = ensure_idea(match["id"], user.id)
         except HTTPException:
