@@ -1,5 +1,18 @@
 # CAMEO
 
+## Backend
+
+From the repository root, using Python 3.13:
+
+```sh
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements-dev.txt
+python -m uvicorn backend.app:app --host 127.0.0.1 --port 8002 --reload
+```
+
+`GET http://127.0.0.1:8002/health` returns `{"status":"ok"}`. Interactive API docs are at http://127.0.0.1:8002/docs. Production dependencies are in `requirements.txt`; `requirements-dev.txt` also includes the test client.
+
 ## Preview saved Reels
 
 Requires Python 3.13 and JSON from `scripts/fetch_instagram.py`.
