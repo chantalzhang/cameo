@@ -2,7 +2,7 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from backend.auth import AuthUser, get_current_user
 from backend.instagram import check_origin, read_profile
@@ -16,6 +16,19 @@ CurrentUser = Annotated[AuthUser, Depends(get_current_user)]
 class LikeInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     target_member_id: UUID
+
+
+class MessageInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    body: str = Field(min_length=1, max_length=4000, pattern=r"\S")
+
+
+def require_match(connection, match_id, user_id):
+    query = "select * from public.matches where id = %s"
+    match = connection.execute(query, (match_id,)).fetchone()
+    if match is None or user_id not in (match["member_a_id"], match["member_b_id"]):
+        raise HTTPException(404, "Match not found.")
+    return match
 
 
 @router.post("/likes")
@@ -69,5 +82,28 @@ def list_matches(response: Response, user: CurrentUser, limit: int = Query(20, g
             where %s in (m.member_a_id, m.member_b_id)
             order by m.created_at desc, m.id desc limit %s offset %s
         """, (user.id, user.id, limit, offset)).fetchall()
+
+
+@router.get("/matches/{match_id}/messages")
+def messages(match_id: UUID, response: Response, user: CurrentUser, after_id: int = Query(0, ge=0),
+             limit: int = Query(50, ge=1, le=100)):
+    response.headers["Cache-Control"] = "no-store"
+    with database() as connection:
+        require_match(connection, match_id, user.id)
+        return connection.execute("""
+            select * from public.messages where match_id = %s and id > %s
+            order by id limit %s
+        """, (match_id, after_id, limit)).fetchall()
+
+
+@router.post("/matches/{match_id}/messages", status_code=201)
+def send_message(match_id: UUID, request: Request, body: MessageInput, user: CurrentUser):
+    check_origin(request)
+    with database() as connection:
+        require_match(connection, match_id, user.id)
+        return connection.execute("""
+            insert into public.messages (match_id, sender_member_id, body)
+            values (%s, %s, %s) returning *
+        """, (match_id, user.id, body.body.strip())).fetchone()
 
 
