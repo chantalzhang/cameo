@@ -11,7 +11,10 @@ python -m pip install -r requirements-dev.txt
 python -m uvicorn backend.app:app --host 127.0.0.1 --port 8002 --reload
 ```
 
-`GET http://127.0.0.1:8002/health` returns `{"status":"ok"}`. Interactive API docs are at http://127.0.0.1:8002/docs. Production dependencies are in `requirements.txt`; `requirements-dev.txt` also includes the test client.
+- `GET http://127.0.0.1:8002/health` returns `{"status":"ok"}`.
+- `GET http://127.0.0.1:8002/feed` returns the saved array from `data/instagram-reels.json`, or `[]` if the file doesn't exist. Invalid or unreadable data returns HTTP 500. Each record contains `id`, `platform`, `url`, `creator`, and `caption`, as written by the fetch script. Requests read the file without calling Apify; this is not personalized yet.
+
+Interactive API docs are at http://127.0.0.1:8002/docs. Production dependencies are in `requirements.txt`; `requirements-dev.txt` also includes the test client.
 
 ## Preview saved Reels
 
