@@ -26,6 +26,7 @@ interface ReelProps extends ReelEntry {
   liked: boolean
   likeEnabled: boolean
   likeDisabled: boolean
+  onSwipe: (direction: number) => void
   onLike: () => void
   onDetails: (view: 'creator' | 'source') => void
 }
@@ -39,7 +40,8 @@ function platformName(platform: FeedVideo['platform']) {
   return platform === 'tiktok' ? 'TikTok' : 'Instagram'
 }
 
-function Reel({ reel, creator, active, nearby, muted, setMuted, suspended, liked, likeEnabled, likeDisabled, onLike, onDetails }: ReelProps) {
+function Reel({ reel, creator, active, nearby, muted, setMuted, suspended, liked, likeEnabled, likeDisabled, onSwipe, onLike, onDetails }: ReelProps) {
+  const swipeStart = useRef<{ x: number; y: number } | null>(null)
   const videoRef = useRef<HTMLVideoElement>(null)
   const tapTimer = useRef<number | undefined>(undefined)
   const [playing, setPlaying] = useState(false)
@@ -171,7 +173,25 @@ function Reel({ reel, creator, active, nearby, muted, setMuted, suspended, liked
               scrolling="no"
             />
             {reel.platform === 'instagram' && (
-              <div className="feed-live-swipe" aria-hidden="true">
+              <div
+                className="feed-live-swipe"
+                aria-hidden="true"
+                onPointerDown={(event) => {
+                  if (event.pointerType !== 'touch' || !event.isPrimary) return
+                  swipeStart.current = { x: event.clientX, y: event.clientY }
+                  event.currentTarget.setPointerCapture(event.pointerId)
+                }}
+                onPointerCancel={() => { swipeStart.current = null }}
+                onPointerUp={(event) => {
+                  const start = swipeStart.current
+                  swipeStart.current = null
+                  if (!start) return
+                  const distance = start.y - event.clientY
+                  if (Math.abs(distance) >= 42 && Math.abs(distance) > Math.abs(start.x - event.clientX)) {
+                    onSwipe(Math.sign(distance))
+                  }
+                }}
+              >
                 <span /><span /><span /><span />
               </div>
             )}
@@ -449,9 +469,12 @@ function FeedContent({ mode }: { mode: FeedMode }) {
     if (!direction) return
 
     event.preventDefault()
-    const scroller = scrollerRef.current
-    scroller?.focus({ preventScroll: true })
-    scroller?.children[activeIndex + direction]?.scrollIntoView({
+    scrollerRef.current?.focus({ preventScroll: true })
+    scrollToNeighbor(direction)
+  }
+
+  function scrollToNeighbor(direction: number) {
+    scrollerRef.current?.children[activeIndex + direction]?.scrollIntoView({
       block: 'start',
       behavior: reduceMotion ? 'instant' : 'smooth',
     })
@@ -493,6 +516,7 @@ function FeedContent({ mode }: { mode: FeedMode }) {
             likeEnabled={mode === 'demo' || (mode === 'member' && Boolean(entry.memberId))}
             likeDisabled={mode === 'member' && (Boolean(pendingLike) || Boolean(entry.liked || likedIds.includes(entry.creator.id)))}
             onDetails={(view) => setDetails({ ...entry, view })}
+            onSwipe={scrollToNeighbor}
             onLike={() => void handleLike(entry)}
           />
         ))}

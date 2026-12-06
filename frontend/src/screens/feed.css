@@ -326,7 +326,7 @@
 
 .feed-live-swipe span {
   pointer-events: auto;
-  touch-action: pan-y;
+  touch-action: none;
 }
 
 .feed-live-swipe span:nth-child(1) { grid-area: 1 / 1 / 2 / 4; }
