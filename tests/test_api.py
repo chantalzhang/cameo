@@ -9,6 +9,7 @@ from psycopg.conninfo import make_conninfo
 
 from backend.app import app
 from scripts.import_instagram import import_posts
+from scripts.tag_creator import tag_creator
 
 
 POST = {
@@ -43,12 +44,16 @@ class FeedTests(unittest.TestCase):
         response = self.client.get("/feed")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json(), [])
-        self.assertEqual(self.query.call_args.args[1], (20, 0))
+        self.assertEqual(self.query.call_args.args[1], ([], [], 20, 0))
         self.assertEqual(self.connect.call_args.kwargs["sslmode"], "require")
 
     def test_pagination_parameters(self):
         self.client.get("/feed?limit=2&offset=4")
-        self.assertEqual(self.query.call_args.args[1], (2, 4))
+        self.assertEqual(self.query.call_args.args[1], ([], [], 2, 4))
+
+    def test_profile_parameters_are_bound(self):
+        self.client.get("/feed?roles=model&roles=filmmaker&styles=streetwear")
+        self.assertEqual(self.query.call_args.args[1], (["model", "filmmaker"], ["streetwear"], 20, 0))
 
     def test_invalid_pagination_never_connects(self):
         for query in ("limit=0", "limit=101", "limit=nope", "offset=-1"):
@@ -107,6 +112,46 @@ class FeedDatabaseTests(unittest.TestCase):
         self.assertEqual([page[0]["id"] for page in pages], ["D", "B", "A", "C"])
         self.assertEqual(self.client.get("/feed?offset=4").json(), [])
         self.assertEqual(self.client.get("/feed?limit=1").json(), pages[0])
+
+    def test_complementary_roles_then_styles_then_recency(self):
+        for username, roles, styles, date in (
+            ("designer", ["fashion_designer"], ["streetwear"], "2026-01-01T00:00:00Z"),
+            ("photo", ["photographer", "filmmaker"], ["editorial"], "2026-02-01T00:00:00Z"),
+            ("model", ["model"], ["streetwear"], "2026-03-01T00:00:00Z"),
+            ("untagged", [], [], "2026-04-01T00:00:00Z"),
+        ):
+            import_posts(self.connection, [{
+                **POST, "id": username, "url": f"https://www.instagram.com/reel/{username}/",
+                "published_at": date,
+                "creator": {**POST["creator"], "username": username},
+            }])
+            tag_creator(self.connection, username, roles=roles, styles=styles)
+        model_feed = self.client.get("/feed?roles=model&styles=streetwear").json()
+        designer_feed = self.client.get("/feed?roles=fashion_designer&styles=streetwear").json()
+        self.assertEqual([p["id"] for p in model_feed], ["designer", "photo", "model", "untagged"])
+        self.assertEqual([p["id"] for p in designer_feed], ["model", "photo", "designer", "untagged"])
+        pages = [self.client.get(f"/feed?roles=model&styles=streetwear&limit=1&offset={i}").json()[0]
+                 for i in range(4)]
+        self.assertEqual(pages, model_feed)
+        self.assertEqual(len({p["id"] for p in model_feed}), 4)
+
+    def test_unknown_role_or_style(self):
+        for query in ("roles=unknown", "styles=unknown", "roles=model&roles=unknown"):
+            with self.subTest(query=query):
+                response = self.client.get(f"/feed?{query}")
+                self.assertEqual(response.status_code, 422)
+                self.assertEqual(response.json(), {"detail": "Unknown role or style."})
+
+    def test_style_only_ranking_and_duplicate_preferences(self):
+        for username, styles in (("plain", []), ("street", ["streetwear"]),
+                                 ("both", ["streetwear", "experimental"])):
+            import_posts(self.connection, [{
+                **POST, "id": username, "url": f"https://www.instagram.com/reel/{username}/",
+                "creator": {**POST["creator"], "username": username},
+            }])
+            tag_creator(self.connection, username, styles=styles)
+        response = self.client.get("/feed?styles=streetwear&styles=experimental&styles=streetwear")
+        self.assertEqual([p["id"] for p in response.json()], ["both", "street", "plain"])
 
     def test_empty_database(self):
         response = self.client.get("/feed")
