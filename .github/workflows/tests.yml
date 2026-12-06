@@ -44,6 +44,7 @@ jobs:
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f tests/content_schema.sql
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f tests/creator_tags.sql
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f tests/role_complements.sql
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f tests/members.sql
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
