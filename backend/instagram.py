@@ -178,6 +178,8 @@ def callback(request: Request, state: str = "", code: str = "", error: str = "")
                                (profile["username"].lower(), member["name"],
                                 f"https://www.instagram.com/{profile['username']}/", member["creator_id"]))
         elif existing_session_member:
+            if existing_session_member["instagram_user_id"] is not None:
+                raise HTTPException(409, "This CAMEO account already has an Instagram account connected.")
             connection.execute(
                 "update public.member_profiles set instagram_user_id = %s where id = %s",
                 (str(profile["user_id"]), existing_session_member["id"]),
