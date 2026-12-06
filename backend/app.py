@@ -5,8 +5,11 @@ import psycopg
 from psycopg.conninfo import conninfo_to_dict
 from psycopg.rows import dict_row
 
+from backend.auth import router as auth_router
+
 
 app = FastAPI(title="CAMEO")
+app.include_router(auth_router)
 
 
 @app.get("/health")
