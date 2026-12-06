@@ -176,7 +176,7 @@ export function createCameoStore(trailers: TrailerService) {
           }))
         }
         matchesRequest = fetchMatches().catch(() => {
-          if (!signal.aborted) set({ liveMatchesStatus: 'error' })
+          if (!signal.aborted && get().liveMatches.length === 0) set({ liveMatchesStatus: 'error' })
         }).finally(() => {
           if (!signal.aborted) matchesRequest = undefined
         })
@@ -196,7 +196,7 @@ export function createCameoStore(trailers: TrailerService) {
           if (result.matched) {
             // A list request already in flight may have started before this match existed.
             await matchesRequest
-            if (!signal.aborted) void get().loadLiveMatches()
+            if (!signal.aborted) await get().loadLiveMatches().catch(() => {})
           }
           return result.matched && !signal.aborted
         }).finally(() => {

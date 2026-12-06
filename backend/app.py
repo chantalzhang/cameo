@@ -10,10 +10,12 @@ from psycopg.conninfo import conninfo_to_dict
 from psycopg.rows import dict_row
 
 from backend.auth import AuthUser, get_current_user, router as auth_router
-from backend.feed_ranking import MEMBER_FEED
+from backend.feed_ranking import MEMBER_FEED, rank_member_feed
 from backend.instagram import read_profile, router as instagram_router
 from backend.matches import router as matches_router
+from backend.remix_api import router as remix_router
 from backend.sessions import database
+from backend.tiktok import router as tiktok_router
 from backend.trailers import worker_router as trailer_worker_router
 
 
@@ -23,7 +25,9 @@ FeedPostId = Annotated[str, StringConstraints(min_length=1, max_length=128)]
 app = FastAPI(title="CAMEO")
 app.include_router(auth_router)
 app.include_router(instagram_router)
+app.include_router(tiktok_router)
 app.include_router(matches_router)
+app.include_router(remix_router)
 app.include_router(trailer_worker_router)
 if app_url := os.environ.get("CAMEO_APP_URL"):
     parsed = urlsplit(app_url)
@@ -39,8 +43,7 @@ def health():
 
 @app.get("/feed")
 def feed(limit: int = Query(20, ge=1, le=100), offset: int = Query(0, ge=0),
-         roles: list[str] = Query(default=[]), styles: list[str] = Query(default=[]),
-         inline_only: bool = Query(False)) -> list[dict]:
+         roles: list[str] = Query(default=[]), styles: list[str] = Query(default=[]), inline_only: bool = Query(False)) -> list[dict]:
     return load_feed(limit, offset, roles, styles, inline_only=inline_only)
 
 
@@ -73,34 +76,65 @@ def load_feed(limit, offset, roles, styles, member_id=None, inline_only=False):
                         (select count(*) from public.creator_styles cs
                          where cs.creator_id = c.id and cs.style_slug = any(%s)) as shared_styles
                     from public.creators c
+                ),
+                ranked_posts as (
+                    select p.id, p.creator_id, p.platform, p.url, p.caption,
+                           p.hashtags, p.mentions, p.tagged_users, p.coauthors,
+                           p.published_at, p.duration_seconds, p.transcript, p.inline_playable,
+                           case
+                               when p.inline_playable is true then 0
+                               when p.inline_playable is null then 1
+                               else 2
+                           end as playability_tier,
+                           scores.complementary,
+                           scores.shared_styles,
+                           row_number() over (
+                               partition by p.creator_id
+                               order by
+                                   case
+                                       when p.inline_playable is true then 0
+                                       when p.inline_playable is null then 1
+                                       else 2
+                                   end asc,
+                                   p.published_at desc nulls last,
+                                   p.id desc
+                           ) as creator_slot
+                    from public.posts p
+                    join creator_scores scores on scores.id = p.creator_id
+                    where (not %s or p.inline_playable is true)
+                      and (%s::uuid is null or p.creator_id is distinct from (
+                        select creator_id from public.member_profiles where id = %s
+                    ))
+                ),
+                interleaved as (
+                    select rp.*,
+                           row_number() over (
+                               partition by rp.playability_tier, rp.creator_slot,
+                                            rp.complementary, rp.shared_styles, rp.platform
+                               order by rp.published_at desc nulls last, rp.id desc
+                           ) as platform_slot
+                    from ranked_posts rp
                 )
-                select p.id, 'instagram' as platform, p.url, p.caption,
-                       p.hashtags, p.mentions, p.tagged_users, p.coauthors,
-                       p.published_at, p.duration_seconds, p.transcript,
-                       post_embed.inline_playable,
+                select i.id, i.platform, i.url, i.caption,
+                       i.hashtags, i.mentions, i.tagged_users, i.coauthors,
+                       i.published_at, i.duration_seconds, i.transcript, i.inline_playable,
                        json_build_object(
                            'username', c.username, 'name', c.name, 'profile_url', c.profile_url,
                            'bio', c.bio, 'website', c.website, 'category', c.category,
                            'member_id', (select id from public.member_profiles where creator_id = c.id)
                        ) as creator
-                from public.posts p join public.creators c on c.id = p.creator_id
-                join creator_scores scores on scores.id = c.id
-                cross join lateral (
-                    select (to_jsonb(p)->>'inline_playable')::boolean as inline_playable
-                ) post_embed
-                where (%s::uuid is null or c.id <> (
-                    select creator_id from public.member_profiles where id = %s
-                ))
-                and (not %s or post_embed.inline_playable is true)
-                order by case
-                             when post_embed.inline_playable is true then 0
-                             when post_embed.inline_playable is null then 1
-                             else 2
-                         end asc,
-                         scores.complementary desc, scores.shared_styles desc,
-                         p.published_at desc nulls last, p.id desc
+                from interleaved i
+                join public.creators c on c.id = i.creator_id
+                order by i.playability_tier asc,
+                         i.creator_slot asc,
+                         i.complementary desc,
+                         i.shared_styles desc,
+                         i.platform_slot asc,
+                         i.platform desc,
+                         i.published_at desc nulls last,
+                         i.id desc
                 limit %s offset %s
-            """, (roles, styles, member_id, member_id, inline_only, limit, offset)).fetchall()
+            """, (roles, styles, inline_only, member_id, member_id, limit, offset)).fetchall()
     except psycopg.Error:
         raise HTTPException(status_code=503, detail="Feed unavailable.") from None
 
@@ -108,13 +142,10 @@ def load_feed(limit, offset, roles, styles, member_id=None, inline_only=False):
 @app.get("/me/feed")
 def member_feed(user: Annotated[AuthUser, Depends(get_current_user)], response: Response,
                 limit: int = Query(20, ge=1, le=100), offset: int = Query(0, ge=0),
-                exclude: list[FeedPostId] = Query(default=[], max_length=100),
-                inline_only: bool = Query(False)):
+                exclude: list[FeedPostId] = Query(default=[], max_length=100)):
     with database() as connection:
         profile = read_profile(connection, user.id)
-        items = connection.execute(
-            MEMBER_FEED, (user.id, profile["roles"], profile["styles"], exclude, inline_only, limit, offset),
-        ).fetchall()
+        items = rank_member_feed(connection, user.id, profile, exclude, limit, offset)
     response.headers["Cache-Control"] = "private, no-store"
     return items
 

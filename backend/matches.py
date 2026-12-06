@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from backend.auth import AuthUser, get_current_user
 from backend.collaboration import generate_idea
 from backend.instagram import check_origin, read_profile
+from backend.remix_api import attach_remix_trailers, enqueue_remix
 from backend.sessions import database
 from backend.trailers import attach_trailers, enqueue_trailer
 
@@ -93,6 +94,7 @@ def like(request: Request, body: LikeInput, user: CurrentUser):
             created = match is not None
             if created:
                 enqueue_trailer(connection, match["id"])
+                enqueue_remix(connection, match["id"])
             else:
                 match = connection.execute("""
                     select * from public.matches where member_a_id = %s and member_b_id = %s
@@ -117,6 +119,35 @@ def list_matches(response: Response, user: CurrentUser, limit: int = Query(20, g
             select m.*,
                 json_build_object('member_id', partner.id, 'username', c.username,
                                   'name', c.name, 'profile_url', c.profile_url) as partner,
+                coalesce(
+                    (
+                        select json_build_object('member_id', mut.id, 'username', mc.username, 'name', mc.name)
+                        from public.member_connections c1
+                        join public.member_connections c2
+                          on c2.connected_member_id = c1.connected_member_id
+                        join public.member_profiles mut on mut.id = c1.connected_member_id
+                        join public.creators mc on mc.id = mut.creator_id
+                        where c1.member_id = m.member_a_id
+                          and c2.member_id = m.member_b_id
+                        order by c1.created_at asc
+                        limit 1
+                    ),
+                    (
+                        select json_build_object(
+                            'member_id', null,
+                            'username', f1.follower_username,
+                            'name', coalesce(f1.follower_name, f1.follower_username)
+                        )
+                        from public.member_social_followers f1
+                        join public.member_social_followers f2
+                          on f2.platform = f1.platform
+                         and f2.follower_username = f1.follower_username
+                        where f1.member_id = m.member_a_id
+                          and f2.member_id = m.member_b_id
+                        order by f1.fetched_at asc
+                        limit 1
+                    )
+                ) as mutual,
                 (select row_to_json(msg) from public.messages msg
                  where msg.match_id = m.id and msg.kind = 'collaboration_idea') as idea
             from public.matches m
@@ -126,7 +157,8 @@ def list_matches(response: Response, user: CurrentUser, limit: int = Query(20, g
             where %s in (m.member_a_id, m.member_b_id)
             order by m.created_at desc, m.id desc limit %s offset %s
         """, (user.id, user.id, limit, offset)).fetchall()
-        return attach_trailers(connection, matches)
+        matches = attach_trailers(connection, matches)
+        return attach_remix_trailers(connection, matches)
 
 
 @router.get("/matches/{match_id}/messages")

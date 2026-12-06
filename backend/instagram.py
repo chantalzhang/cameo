@@ -107,7 +107,7 @@ def instagram_identity(code):
                         "profile_url": f"https://www.instagram.com/{profile['username']}/"},
             "caption": item.get("caption") or "", "published_at": item.get("timestamp"),
         })
-        if len(posts) == 3:
+        if len(posts) == 20:
             break
     return profile, posts
 
@@ -160,6 +160,16 @@ def callback(request: Request, state: str = "", code: str = "", error: str = "")
         # Serialize first-time sign-ins for the same verified Instagram identity.
         connection.execute("select pg_advisory_xact_lock(hashtextextended(%s, 0))",
                            (str(profile["user_id"]),))
+        old_session = request.cookies.get(SESSION_COOKIE)
+        existing_session_member = None
+        if old_session:
+            existing_session_member = connection.execute("""
+                select m.*, c.name from public.member_sessions s
+                join public.member_profiles m on m.id = s.member_id
+                join public.creators c on c.id = m.creator_id
+                where s.token_hash = %s and s.expires_at > now()
+            """, (token_hash(old_session),)).fetchone()
+
         member = connection.execute("""select m.*, c.name from public.member_profiles m
                                     join public.creators c on c.id = m.creator_id where instagram_user_id = %s""",
                                     (str(profile["user_id"]),)).fetchone()
@@ -167,6 +177,12 @@ def callback(request: Request, state: str = "", code: str = "", error: str = "")
             connection.execute("update public.creators set username = %s, name = %s, profile_url = %s where id = %s",
                                (profile["username"].lower(), member["name"],
                                 f"https://www.instagram.com/{profile['username']}/", member["creator_id"]))
+        elif existing_session_member:
+            connection.execute(
+                "update public.member_profiles set instagram_user_id = %s where id = %s",
+                (str(profile["user_id"]), existing_session_member["id"]),
+            )
+            member = existing_session_member
         else:
             creator = connection.execute("""
                 insert into public.creators (username, name, profile_url) values (%s, %s, %s)
@@ -183,6 +199,23 @@ def callback(request: Request, state: str = "", code: str = "", error: str = "")
                 post["creator"]["name"] = member["name"]
         if posts:
             import_posts(connection, posts)
+        try:
+            with connection.transaction():
+                from backend.auto_profile import auto_profile_creator
+                auto_profile_creator(connection, member["creator_id"], force=False)
+        except Exception:
+            pass
+        connection.execute("""
+            insert into public.member_video_sync_jobs (member_id, status, error, updated_at)
+            values (%s, 'queued', null, now())
+            on conflict (member_id) do update
+              set status = 'queued', error = null, updated_at = now()
+        """, (member["id"],))
+        try:
+            with connection.transaction():
+                _capture_vercel_ip_location(request, connection, member["id"])
+        except Exception:
+            pass
         old_session = request.cookies.get(SESSION_COOKIE)
         if old_session:
             connection.execute("delete from public.member_sessions where token_hash = %s", (token_hash(old_session),))
@@ -213,26 +246,48 @@ def logout(request: Request):
 class ProfileUpdate(BaseModel):
     name: str = Field(max_length=200)
     bio: str = Field(max_length=2000)
-    roles: list[str] = Field(max_length=20)
-    styles: list[str] = Field(max_length=20)
+    niches: list[str] | None = Field(default=None, max_length=12)
+    roles: list[str] | None = Field(default=None, max_length=20)
+    styles: list[str] | None = Field(default=None, max_length=20)
 
 
 def read_profile(connection, user_id):
     profile = connection.execute("""
-        select m.id, c.username, c.name, c.bio, c.profile_url,
+        select m.id, c.username, c.name, c.bio, c.profile_url, c.vibe_summary,
+            coalesce(c.niches, '{}'::text[]) as niches,
+            array_remove(array[
+                case when m.tiktok_open_id is not null then 'tiktok' end,
+                case when m.instagram_user_id is not null then 'instagram' end
+            ], null) as connected_platforms,
             array(select role_slug from public.creator_roles where creator_id = c.id order by role_slug) as roles,
             array(select style_slug from public.creator_styles where creator_id = c.id order by style_slug) as styles
         from public.member_profiles m join public.creators c on c.id = m.creator_id
         where m.id = %s
     """, (user_id,)).fetchone()
     if profile is None:
-        raise HTTPException(404, "Connect Instagram to create a CAMEO profile.")
+        raise HTTPException(404, "Connect TikTok or Instagram to create a CAMEO profile.")
     return profile
 
 
 @router.get("/me/profile")
 def get_profile(user: Annotated[AuthUser, Depends(get_current_user)]):
     with database() as connection:
+        return read_profile(connection, user.id)
+
+
+@router.post("/me/profile/auto-tag")
+def auto_tag_profile(request: Request, user: Annotated[AuthUser, Depends(get_current_user)]):
+    check_origin(request)
+    from backend.auto_profile import auto_profile_creator
+
+    with database() as connection:
+        row = connection.execute(
+            "select creator_id from public.member_profiles where id = %s",
+            (user.id,),
+        ).fetchone()
+        if row is None:
+            raise HTTPException(404, "Connect TikTok or Instagram to create a CAMEO profile.")
+        auto_profile_creator(connection, row["creator_id"], force=True)
         return read_profile(connection, user.id)
 
 
@@ -246,18 +301,99 @@ def update_profile(request: Request, body: ProfileUpdate, user: Annotated[AuthUs
             where m.id = %s for update of c
         """, (user.id,))
         profile = read_profile(connection, user.id)
-        unknown = connection.execute("""
-            select slug from unnest(%s::text[]) as requested(slug)
-            where slug not in (select slug from public.creative_roles)
-            union all
-            select slug from unnest(%s::text[]) as requested(slug)
-            where slug not in (select slug from public.creative_styles)
-        """, (body.roles, body.styles)).fetchall()
-        if unknown:
-            raise HTTPException(422, "Unknown role or style.")
-        tag_creator(connection, profile["username"], roles=body.roles, styles=body.styles)
-        connection.execute("""
-            update public.creators set name = %s, bio = %s
-            where id = (select creator_id from public.member_profiles where id = %s)
-        """, (body.name, body.bio, user.id))
+        if body.roles is not None or body.styles is not None:
+            next_roles = body.roles if body.roles is not None else profile["roles"]
+            next_styles = body.styles if body.styles is not None else profile["styles"]
+            unknown = connection.execute("""
+                select slug from unnest(%s::text[]) as requested(slug)
+                where slug not in (select slug from public.creative_roles)
+                union all
+                select slug from unnest(%s::text[]) as requested(slug)
+                where slug not in (select slug from public.creative_styles)
+            """, (next_roles, next_styles)).fetchall()
+            if unknown:
+                raise HTTPException(422, "Unknown role or style.")
+            tag_creator(connection, profile["username"], roles=next_roles, styles=next_styles)
+            canonical_niches = [
+                row["label"]
+                for row in connection.execute("""
+                    select label from public.creative_roles where slug = any(%s::text[])
+                    order by slug
+                """, (next_roles,)).fetchall()
+            ] + [
+                row["label"]
+                for row in connection.execute("""
+                    select label from public.creative_styles where slug = any(%s::text[])
+                    order by slug
+                """, (next_styles,)).fetchall()
+            ]
+            connection.execute("""
+                update public.creators set name = %s, bio = %s, niches = %s, vibe_summary = null
+                where id = (select creator_id from public.member_profiles where id = %s)
+            """, (body.name, body.bio, canonical_niches, user.id))
+        else:
+            connection.execute("""
+                update public.creators set name = %s, bio = %s
+                where id = (select creator_id from public.member_profiles where id = %s)
+            """, (body.name, body.bio, user.id))
         return read_profile(connection, user.id)
+
+
+def _parse_coord(raw: str | None, low: float, high: float) -> float | None:
+    if raw is None:
+        return None
+    try:
+        val = float(raw)
+    except (TypeError, ValueError):
+        return None
+    if low <= val <= high:
+        return val
+    return None
+
+
+def _capture_vercel_ip_location(request: Request, connection, member_id) -> bool:
+    lat = _parse_coord(request.headers.get("x-vercel-ip-latitude"), -90.0, 90.0)
+    lon = _parse_coord(request.headers.get("x-vercel-ip-longitude"), -180.0, 180.0)
+    if lat is None or lon is None:
+        return False
+    city = (request.headers.get("x-vercel-ip-city") or "").strip()[:120] or None
+    connection.execute("""
+        update public.member_profiles
+        set latitude = coalesce(latitude, %s),
+            longitude = coalesce(longitude, %s),
+            location_label = coalesce(location_label, %s),
+            location_updated_at = coalesce(location_updated_at, now())
+        where id = %s
+    """, (lat, lon, city, member_id))
+    return True
+
+
+class LocationUpdate(BaseModel):
+    latitude: float | None = Field(default=None, ge=-90.0, le=90.0)
+    longitude: float | None = Field(default=None, ge=-180.0, le=180.0)
+    label: str | None = Field(default=None, max_length=120)
+
+
+@router.post("/me/location")
+def update_location(request: Request, body: LocationUpdate, user: Annotated[AuthUser, Depends(get_current_user)]):
+    check_origin(request)
+    lat = body.latitude
+    lon = body.longitude
+    label = (body.label or "").strip()[:120] or None
+    if lat is None or lon is None:
+        lat = _parse_coord(request.headers.get("x-vercel-ip-latitude"), -90.0, 90.0)
+        lon = _parse_coord(request.headers.get("x-vercel-ip-longitude"), -180.0, 180.0)
+        if not label:
+            label = (request.headers.get("x-vercel-ip-city") or "").strip()[:120] or None
+    if lat is None or lon is None:
+        return {"updated": False}
+    with database() as connection:
+        connection.execute("""
+            update public.member_profiles
+            set latitude = %s,
+                longitude = %s,
+                location_label = coalesce(%s, location_label),
+                location_updated_at = now()
+            where id = %s
+        """, (lat, lon, label, user.id))
+    return {"updated": True, "latitude": lat, "longitude": lon, "label": label}

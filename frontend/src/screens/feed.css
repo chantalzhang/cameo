@@ -308,7 +308,9 @@
 
 .feed-live-frame[data-platform='instagram'] {
   /* Keep the embed header, video and source area inside the reel. */
-  max-height: calc((100cqw - 32px) * 1.25 + 104px);
+  inset-block-start: calc(64px + var(--cameo-safe-top));
+  height: min(calc(100% - var(--cameo-nav-height) - var(--cameo-safe-top) - 132px), calc((100cqw - 32px) * 1.25 + 102px));
+  overflow: hidden;
 }
 
 .feed-reel {

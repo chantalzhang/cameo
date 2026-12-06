@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { PlatformIcon } from '../components/PlatformIcon'
+import type { Platform } from '../data/types'
 import { memberApi, type MemberCatalog, type MemberProfile, type ProfileUpdate } from '../services/memberApi'
 import { useCameoStore } from '../state/useCameoStore'
 
@@ -20,6 +21,7 @@ export default function LiveSettings() {
   const [profile, setProfile] = useState<MemberProfile | null>(null)
   const [catalog, setCatalog] = useState<MemberCatalog | null>(null)
   const [draft, setDraft] = useState<ProfileUpdate | null>(null)
+  const [editingNiches, setEditingNiches] = useState(false)
   const [notice, setNotice] = useState('')
   const [pending, setPending] = useState(false)
 
@@ -47,9 +49,26 @@ export default function LiveSettings() {
       const saved = await memberApi.updateProfile(draft)
       setProfile(saved)
       setDraft(createDraft(saved))
+      setEditingNiches(false)
       setNotice('Profile saved.')
     } catch {
       setNotice('Could not save your profile. Try again.')
+    } finally {
+      setPending(false)
+    }
+  }
+
+  async function autoDetect() {
+    if (pending) return
+    setPending(true)
+    setNotice('Selecting your niches from your posts...')
+    try {
+      const saved = await memberApi.autoTagProfile()
+      setProfile(saved)
+      setDraft(createDraft(saved))
+      setNotice('Updated your niches from your posts.')
+    } catch {
+      setNotice('Could not refresh niches right now. You can edit them below.')
     } finally {
       setPending(false)
     }
@@ -79,6 +98,21 @@ export default function LiveSettings() {
     })
   }
 
+  const connected: Platform[] = profile?.connected_platforms?.length
+    ? profile.connected_platforms
+    : ['instagram']
+
+  const allNicheOptions = catalog
+    ? [
+        ...catalog.roles.map((item) => ({ ...item, field: 'roles' as const })),
+        ...catalog.styles.map((item) => ({ ...item, field: 'styles' as const })),
+      ]
+    : []
+
+  const selectedNiches = draft
+    ? allNicheOptions.filter((opt) => draft[opt.field].includes(opt.slug))
+    : []
+
   return (
     <div className="cameos-screen">
       <header className="cameos-brand"><span className="cameos-display">cameo.</span></header>
@@ -86,46 +120,108 @@ export default function LiveSettings() {
         <h1>Settings</h1>
         <section aria-labelledby="platform-settings-title">
           <h2 id="platform-settings-title" className="settings-section-title">Connected platforms</h2>
-          <div className="settings-platform">
-            <PlatformIcon platform="instagram" size={20} />
-            <span>{profile ? `@${profile.username}` : 'Instagram'}</span>
-            <button type="button" className="underline underline-offset-4" disabled={pending} onClick={() => void signOut()}>
-              Sign out
-            </button>
+          <div className="grid gap-3">
+            <div className="settings-platform">
+              <span className="inline-flex items-center gap-1.5">
+                {connected.map((platform) => (
+                  <PlatformIcon key={platform} platform={platform} size={20} />
+                ))}
+              </span>
+              <span>{profile ? `@${profile.username}` : 'Account'}</span>
+              <button type="button" className="underline underline-offset-4" disabled={pending} onClick={() => void signOut()}>
+                Sign out
+              </button>
+            </div>
+            {profile && !connected.includes('instagram') && (
+              <div className="settings-platform">
+                <PlatformIcon platform="instagram" size={20} />
+                <a href="/fastapi/auth/instagram/start" className="underline underline-offset-4">
+                  Connect Instagram
+                </a>
+              </div>
+            )}
+            {profile && !connected.includes('tiktok') && (
+              <div className="settings-platform">
+                <PlatformIcon platform="tiktok" size={20} />
+                <a href="/fastapi/auth/tiktok/start" className="underline underline-offset-4">
+                  Connect TikTok
+                </a>
+              </div>
+            )}
           </div>
         </section>
         {draft && catalog && (
           <form className="grid gap-4 py-6" onSubmit={(event) => void save(event)}>
-            <h2 className="settings-section-title">Creative profile</h2>
-            <label className="grid gap-1">
-              Name
-              <input className="rounded border border-white/20 px-3 py-2" required maxLength={200} value={draft.name}
-                onChange={(event) => setDraft({ ...draft, name: event.currentTarget.value })} />
-            </label>
-            <label className="grid gap-1">
-              Bio
-              <textarea className="rounded border border-white/20 px-3 py-2" maxLength={2000} value={draft.bio}
-                onChange={(event) => setDraft({ ...draft, bio: event.currentTarget.value })} />
-            </label>
-            {([
-              ['roles', 'Creative roles'],
-              ['styles', 'Styles'],
-            ] as const).map(([field, label]) => (
-              <fieldset key={field} className="grid gap-2">
-                <legend className="settings-section-title">{label}</legend>
-                <div className="flex flex-wrap gap-2">
-                  {catalog[field].map(({ slug, label }) => (
-                    <label key={slug} className="flex items-center gap-1.5 rounded border border-white/20 px-2 py-1 text-sm">
-                      <input type="checkbox" checked={draft[field].includes(slug)} onChange={() => toggle(field, slug)} />
-                      {label}
-                    </label>
-                  ))}
+            <section className="grid gap-2.5" aria-labelledby="niches-heading">
+              <div className="flex items-center justify-between gap-2">
+                <h2 id="niches-heading" className="settings-section-title">Your niches</h2>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    className="rounded border border-white/25 px-2.5 py-1 text-xs"
+                    disabled={pending}
+                    onClick={() => void autoDetect()}
+                  >
+                    Refresh from posts
+                  </button>
+                  <button
+                    type="button"
+                    className="rounded border border-white/25 px-2.5 py-1 text-xs"
+                    onClick={() => {
+                      if (editingNiches && profile) setDraft(createDraft(profile))
+                      setEditingNiches((v) => !v)
+                    }}
+                  >
+                    {editingNiches ? 'Cancel' : 'Edit'}
+                  </button>
                 </div>
-              </fieldset>
-            ))}
-            <button type="submit" className="justify-self-start rounded border border-white/30 px-3 py-2" disabled={pending}>
-              Save profile
-            </button>
+              </div>
+
+              {!editingNiches ? (
+                <div className="flex flex-wrap gap-2">
+                  {selectedNiches.length === 0 ? (
+                    <p className="text-sm text-white/50">
+                      No niches selected yet — tap &ldquo;Refresh from posts&rdquo; or &ldquo;Edit&rdquo;.
+                    </p>
+                  ) : (
+                    selectedNiches.map((opt) => (
+                      <span
+                        key={`${opt.field}:${opt.slug}`}
+                        className="rounded border border-white/25 px-2.5 py-1 text-sm"
+                      >
+                        {opt.label}
+                      </span>
+                    ))
+                  )}
+                </div>
+              ) : (
+                <div className="flex flex-wrap gap-2">
+                  {allNicheOptions.map((opt) => {
+                    const active = draft[opt.field].includes(opt.slug)
+                    return (
+                      <button
+                        key={`${opt.field}:${opt.slug}`}
+                        type="button"
+                        onClick={() => toggle(opt.field, opt.slug)}
+                        className={`rounded border px-2.5 py-1 text-sm ${
+                          active
+                            ? 'border-white bg-white text-black'
+                            : 'border-white/20 text-white/75'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
+            </section>
+
+            {editingNiches && (
+              <button type="submit" className="justify-self-start rounded border border-white/30 px-3 py-2" disabled={pending}>
+                Save niches
+              </button>
+            )}
           </form>
         )}
         {notice && <p role="status">{notice}</p>}

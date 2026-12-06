@@ -61,10 +61,17 @@ export default function Login({ compareButtons = false }: { compareButtons?: boo
         )}
         <span id="preview-signin" className="sr-only">Opens a local demo session without connecting a social account.</span>
         <div className="loft__button-pair">
-          <motion.button whileTap={{ scale: 0.98 }} className="loft__button loft__button--tiktok" type="button" aria-describedby="preview-signin" onClick={() => enterPreview('tiktok')}>
-            <PlatformIcon platform="tiktok" />
-            Link TikTok
-          </motion.button>
+          {compareButtons ? (
+            <motion.button whileTap={{ scale: 0.98 }} className="loft__button loft__button--tiktok" type="button" aria-describedby="preview-signin" onClick={() => enterPreview('tiktok')}>
+              <PlatformIcon platform="tiktok" />
+              Link TikTok
+            </motion.button>
+          ) : (
+            <motion.a whileTap={{ scale: 0.98 }} className="loft__button loft__button--tiktok" href="/auth/tiktok/start">
+              <PlatformIcon platform="tiktok" />
+              Link TikTok
+            </motion.a>
+          )}
           {compareButtons ? (
             <motion.button whileTap={{ scale: 0.98 }} className="loft__button loft__button--instagram" type="button" aria-describedby="preview-signin" onClick={() => enterPreview('instagram')}>
               <PlatformIcon platform="instagram" />

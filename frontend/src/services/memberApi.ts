@@ -1,13 +1,17 @@
+import type { Platform } from '../data/types'
+
 export interface MemberProfile {
   id: string
   username: string
   name: string | null
   bio: string | null
+  niches?: string[]
+  connected_platforms?: Platform[]
   roles: string[]
   styles: string[]
 }
 
-interface CatalogItem {
+export interface CatalogItem {
   slug: string
   label: string
 }
@@ -17,7 +21,12 @@ export interface MemberCatalog {
   styles: CatalogItem[]
 }
 
-export type ProfileUpdate = Pick<MemberProfile, 'roles' | 'styles'> & { name: string; bio: string }
+export interface ProfileUpdate {
+  name: string
+  bio: string
+  roles: string[]
+  styles: string[]
+}
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, {
@@ -42,6 +51,7 @@ export const memberApi = {
   },
   profile: (signal: AbortSignal) => request<MemberProfile>('/fastapi/me/profile', { signal }),
   catalog: (signal: AbortSignal) => request<MemberCatalog>('/fastapi/catalog', { signal }),
+  autoTagProfile: () => request<MemberProfile>('/fastapi/me/profile/auto-tag', { method: 'POST' }),
   updateProfile: (profile: ProfileUpdate) => request<MemberProfile>('/fastapi/me/profile', {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
