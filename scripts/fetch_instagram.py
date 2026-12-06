@@ -11,12 +11,6 @@ from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 
 
-ACTOR_URL = (
-    "https://api.apify.com/v2/acts/apify~instagram-reel-scraper/"
-    "run-sync-get-dataset-items?timeout=120&format=json&clean=true"
-)
-
-
 def parse_profile(value):
     value = value.strip()
     if "://" in value:
@@ -56,6 +50,8 @@ def normalize_reels(items):
             "caption": item.get("caption") or "",
             "hashtags": item.get("hashtags") or [],
             "mentions": item.get("mentions") or [],
+            "tagged_users": [user["username"] for user in item.get("taggedUsers") or []],
+            "coauthors": [user["username"] for user in item.get("coauthorProducers") or []],
             "published_at": item.get("timestamp"),
             "duration_seconds": item.get("videoDuration"),
             "transcript": item.get("transcript"),
@@ -63,19 +59,44 @@ def normalize_reels(items):
     return list(posts.values())
 
 
-def fetch_reels(username, limit, token, *, include_transcript=False):
+def fetch_dataset(actor, payload, token):
     request = Request(
-        ACTOR_URL,
-        data=json.dumps({
-            "username": [username], "resultsLimit": limit,
-            "includeSharesCount": False, "includeTranscript": include_transcript,
-            "includeDownloadedVideo": False,
-        }).encode(),
+        f"https://api.apify.com/v2/acts/{actor}/run-sync-get-dataset-items"
+        "?timeout=120&format=json&clean=true",
+        data=json.dumps(payload).encode(),
         headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
         method="POST",
     )
     with urlopen(request, timeout=150) as response:
-        return normalize_reels(json.load(response))[:limit]
+        return json.load(response)
+
+
+def fetch_reels(username, limit, token, *, include_transcript=False):
+    items = fetch_dataset("apify~instagram-reel-scraper", {
+        "username": [username], "resultsLimit": limit,
+        "includeSharesCount": False, "includeTranscript": include_transcript,
+        "includeDownloadedVideo": False,
+    }, token)
+    return normalize_reels(items)[:limit]
+
+
+def enrich_profiles(posts, token):
+    usernames = sorted({post["creator"]["username"].lower() for post in posts})
+    items = fetch_dataset("apify~instagram-profile-scraper", {
+        "usernames": usernames, "includeAboutSection": False,
+    }, token)
+    if not isinstance(items, list):
+        raise ValueError("Expected an Apify profile dataset array.")
+    profiles = {}
+    for item in items:
+        if not isinstance(item, dict) or item.get("error") or not item.get("username"):
+            raise ValueError("Profile lookup failed; check the run in Apify Console.")
+        profiles[item["username"].lower()] = item
+    for post in posts:
+        creator = post["creator"]
+        profile = profiles.get(creator["username"].lower(), {})
+        creator.update(bio=profile.get("biography"), website=profile.get("externalUrl"),
+                       category=profile.get("businessCategoryName"))
 
 
 def main(argv=None):
@@ -84,6 +105,8 @@ def main(argv=None):
     parser.add_argument("--limit", type=int, default=3)
     parser.add_argument("--transcript", action="store_true",
                         help="Request audio transcripts (paid Apify add-on; may be unavailable).")
+    parser.add_argument("--profile", dest="include_profile", action="store_true",
+                        help="Fetch creator bios, websites, and categories (extra billable Apify run).")
     parser.add_argument("--output", type=Path, default=Path("data/instagram-reels.json"))
     args = parser.parse_args(argv)
     try:
@@ -98,6 +121,8 @@ def main(argv=None):
 
     try:
         posts = fetch_reels(username, args.limit, token, include_transcript=args.transcript)
+        if args.include_profile:
+            enrich_profiles(posts, token)
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_text(json.dumps(posts, indent=2) + "\n", encoding="utf-8")
     except (URLError, OSError, ValueError) as exc:

@@ -31,9 +31,13 @@ class FeedTests(unittest.TestCase):
         posts = [{
             "id": "DEMO_1", "platform": "instagram",
             "url": "https://www.instagram.com/reel/DEMO_1/",
-            "creator": {"username": "demo", "name": "Demo", "profile_url": "https://www.instagram.com/demo/"},
+            "creator": {
+                "username": "demo", "name": "Demo", "profile_url": "https://www.instagram.com/demo/",
+                "bio": "Fashion designer", "website": "https://example.com", "category": "Designer",
+            },
             "caption": "Fictional demo post",
             "hashtags": ["fashiondesign"], "mentions": ["demo_model"],
+            "tagged_users": ["model"], "coauthors": ["photographer"],
             "published_at": "2026-12-01T12:00:00.000Z",
             "duration_seconds": 12.5, "transcript": None,
         }]
