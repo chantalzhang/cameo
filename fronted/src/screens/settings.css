@@ -1,0 +1,65 @@
+.settings-section-title {
+  margin-bottom: 16px;
+  color: var(--cameo-ink);
+  font-size: 15px;
+  font-weight: 500;
+}
+
+.settings-platform {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 60px;
+  border-top: 1px solid var(--cameo-rule);
+  cursor: pointer;
+  font-size: 14px;
+}
+
+.settings-platform input {
+  appearance: none;
+  display: grid;
+  align-items: center;
+  flex-shrink: 0;
+  width: 40px;
+  height: 24px;
+  margin-inline-start: auto;
+  border: 1px solid #777;
+  border-radius: 999px;
+  padding: 3px;
+  background: #292929;
+  cursor: pointer;
+}
+
+.settings-platform input::before {
+  content: '';
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #c7c6ca;
+  transition: transform 160ms ease;
+}
+
+.settings-platform input:checked {
+  border-color: #ddd;
+  background: #ddd;
+}
+
+.settings-platform input:checked::before {
+  transform: translateX(16px);
+  background: #232323;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .cameo-nav__tab[aria-current='page'] .tab-settings-icon {
+    animation: settings-turn 460ms ease-out 150ms backwards;
+  }
+}
+
+@keyframes settings-turn {
+  from { transform: rotate(-60deg); }
+  to { transform: rotate(0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .settings-platform input::before { transition: none; }
+}
