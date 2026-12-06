@@ -33,7 +33,7 @@ When both members like each other, the response contains `matched: true` and a s
 
 ## Collaboration idea
 
-Set backend-only `OPENAI_API_KEY`. Optionally set `OPENAI_MODEL` (default `gpt-4.1-mini`). The backend uses the OpenAI Responses API with storage disabled and requests a short project concept, each person's contribution, and a conversation-starting question. Only both matched members' names, bios, roles, and styles are sent, not session tokens or Instagram access tokens. Generation incurs provider charges.
+Set backend-only `OPENROUTER_API_KEY`. Optionally set `OPENROUTER_MODEL` (default `openai/gpt-4.1-mini`). Use an OpenRouter key, not a direct OpenAI key. The backend calls OpenRouter's OpenAI-compatible `/api/v1/chat/completions` endpoint and requests a short project concept, each person's contribution, and a conversation-starting question. Only both matched members' names, bios, roles, and styles are sent, not session tokens or Instagram access tokens. Generation incurs provider charges.
 
 A newly created match attempts to generate and save one idea message. With a saved idea, the like response contains `idea_status: "ready"` and the message. With missing configuration or a provider error it returns `idea_status: "unavailable"`; **the match remains valid and human messaging still works**. There is no background retry job or fabricated fallback idea.
 

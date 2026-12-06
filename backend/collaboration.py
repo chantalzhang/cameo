@@ -15,29 +15,30 @@ claim either person has already agreed. Address both people together, not as eit
 
 
 def generate_idea(profiles):
-    key = os.environ.get("OPENAI_API_KEY", "").strip()
+    key = os.environ.get("OPENROUTER_API_KEY", "").strip()
     if not key:
         raise HTTPException(503, "Collaboration ideas are not configured.")
-    request = Request("https://api.openai.com/v1/responses", method="POST",
+    request = Request("https://openrouter.ai/api/v1/chat/completions", method="POST",
                       headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
                       data=json.dumps({
-                          "model": os.environ.get("OPENAI_MODEL", "gpt-4.1-mini"),
-                          "instructions": INSTRUCTIONS,
-                          "input": json.dumps(profiles),
-                          "max_output_tokens": 300,
-                          "store": False,
+                          "model": os.environ.get("OPENROUTER_MODEL", "openai/gpt-4.1-mini"),
+                          "messages": [
+                              {"role": "system", "content": INSTRUCTIONS},
+                              {"role": "user", "content": json.dumps(profiles)},
+                          ],
+                          "max_tokens": 300,
                       }).encode())
     try:
         with urlopen(request, timeout=15) as response:
             result = json.load(response)
-        if not isinstance(result, dict) or result.get("status") != "completed":
+        if not isinstance(result, dict) or result.get("error"):
             raise ValueError()
-        parts = [part["text"] for item in result["output"]
-                 if item.get("type") == "message" for part in item.get("content", [])
-                 if part.get("type") == "output_text"]
-        text = "\n".join(parts).strip()
+        choice = result["choices"][0]
+        if choice.get("finish_reason") != "stop":
+            raise ValueError()
+        text = choice["message"]["content"].strip()
         if not text or len(text) > 4000:
             raise ValueError()
         return text
-    except (URLError, OSError, ValueError, KeyError, TypeError, AttributeError):
+    except (URLError, OSError, ValueError, KeyError, IndexError, TypeError, AttributeError):
         raise HTTPException(502, "Collaboration idea unavailable. Please try again.") from None
