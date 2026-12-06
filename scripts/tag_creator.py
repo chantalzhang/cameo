@@ -6,14 +6,15 @@ import sys
 
 import psycopg
 from psycopg import sql
+from psycopg.rows import tuple_row
 from psycopg.conninfo import conninfo_to_dict
 
 
 def tag_creator(connection, username, *, roles=None, styles=None):
     if roles is None and styles is None:
         raise ValueError("Supply --roles, --styles, or both.")
-    with connection.transaction():
-        creator = connection.execute(
+    with connection.transaction(), connection.cursor(row_factory=tuple_row) as cursor:
+        creator = cursor.execute(
             "select id from public.creators where lower(username) = lower(%s) for update",
             (username.removeprefix("@"),),
         ).fetchone()

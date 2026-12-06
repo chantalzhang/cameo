@@ -44,16 +44,16 @@ class FeedTests(unittest.TestCase):
         response = self.client.get("/feed")
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json(), [])
-        self.assertEqual(self.query.call_args.args[1], ([], [], 20, 0))
+        self.assertEqual(self.query.call_args.args[1], ([], [], None, None, 20, 0))
         self.assertEqual(self.connect.call_args.kwargs["sslmode"], "require")
 
     def test_pagination_parameters(self):
         self.client.get("/feed?limit=2&offset=4")
-        self.assertEqual(self.query.call_args.args[1], ([], [], 2, 4))
+        self.assertEqual(self.query.call_args.args[1], ([], [], None, None, 2, 4))
 
     def test_profile_parameters_are_bound(self):
         self.client.get("/feed?roles=model&roles=filmmaker&styles=streetwear")
-        self.assertEqual(self.query.call_args.args[1], (["model", "filmmaker"], ["streetwear"], 20, 0))
+        self.assertEqual(self.query.call_args.args[1], (["model", "filmmaker"], ["streetwear"], None, None, 20, 0))
 
     def test_invalid_pagination_never_connects(self):
         for query in ("limit=0", "limit=101", "limit=nope", "offset=-1"):
@@ -100,7 +100,9 @@ class FeedDatabaseTests(unittest.TestCase):
         published_at = actual.pop("published_at")
         self.assertEqual(datetime.fromisoformat(published_at.replace("Z", "+00:00")),
                          datetime.fromisoformat(POST["published_at"].replace("Z", "+00:00")))
-        self.assertEqual(actual, {key: value for key, value in POST.items() if key != "published_at"})
+        expected = {key: value for key, value in POST.items() if key != "published_at"}
+        expected["creator"] = {**POST["creator"], "member_id": None}
+        self.assertEqual(actual, expected)
 
     def test_ordering_and_pagination(self):
         posts = [{**POST, "id": name, "url": f"https://www.instagram.com/reel/{name}/"}

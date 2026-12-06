@@ -1,0 +1,246 @@
+import io
+import json
+import os
+from urllib.error import HTTPError
+from urllib.parse import parse_qs, urlsplit
+import unittest
+from unittest.mock import patch
+
+from fastapi import HTTPException
+from fastapi.testclient import TestClient
+import psycopg
+from psycopg.conninfo import make_conninfo
+
+from backend.app import app
+from backend.instagram import instagram_identity
+from backend.sessions import token_hash
+from scripts.import_instagram import import_posts
+from scripts.tag_creator import tag_creator
+
+
+ENV = {
+    "INSTAGRAM_APP_ID": "demo-app", "INSTAGRAM_APP_SECRET": "demo-secret",
+    "INSTAGRAM_REDIRECT_URI": "https://testserver/auth/instagram/callback",
+    "CAMEO_APP_URL": "https://testserver/",
+}
+ORIGIN = {"Origin": "https://testserver"}
+MEDIA = {"media_product_type": "REELS", "permalink": "https://www.instagram.com/reel/OWN_REEL/",
+         "caption": "Our own work", "timestamp": "2026-12-01T00:00:00Z"}
+
+
+class InstagramProviderTests(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch.dict(os.environ, ENV))
+        self.urlopen = self.enterContext(patch("backend.instagram.urlopen"))
+
+    def responses(self, token, profile, media):
+        self.urlopen.side_effect = [io.StringIO(json.dumps(item)) for item in (token, profile, media)]
+
+    def test_documented_response_shapes_and_minimal_scope(self):
+        for wrapped in (False, True):
+            with self.subTest(wrapped=wrapped):
+                token = {"access_token": "private-token"}
+                profile = {"user_id": "123", "username": "demo", "name": "Demo"}
+                self.responses({"data": [token]} if wrapped else token,
+                               {"data": [profile]} if wrapped else profile,
+                               {"data": [{"media_product_type": "FEED"}, MEDIA]})
+                actual, posts = instagram_identity("one-use-code")
+                self.assertEqual(actual, profile)
+                self.assertEqual([p["id"] for p in posts], ["OWN_REEL"])
+                calls = self.urlopen.call_args_list[-3:]
+                self.assertNotIn("private-token", repr(posts))
+                self.assertTrue(all("private-token" not in c.args[0].full_url for c in calls))
+                payload = parse_qs(calls[0].args[0].data.decode())
+                self.assertEqual(payload["grant_type"], ["authorization_code"])
+                self.assertEqual(payload["client_secret"], ["demo-secret"])
+                self.assertEqual(calls[1].args[0].get_header("Authorization"), "Bearer private-token")
+
+    def test_errors_are_redacted(self):
+        self.urlopen.side_effect = HTTPError("https://api.instagram.com", 400, "private-token", {}, None)
+        with self.assertRaises(HTTPException) as error:
+            instagram_identity("code")
+        self.assertEqual(error.exception.status_code, 502)
+        self.assertNotIn("private-token", str(error.exception.detail))
+
+    def test_bad_profile_media_and_permalinks_fail_closed(self):
+        for profile, media in (
+            ({"username": "demo"}, {"data": []}),
+            ({"user_id": "123", "username": "demo"}, {"data": "bad"}),
+            ({"user_id": "123", "username": "demo"}, {"data": [{**MEDIA, "permalink": "https://evil.example/reel/ID/"}]}),
+        ):
+            self.responses({"access_token": "token"}, profile, media)
+            with self.assertRaises(HTTPException) as error:
+                instagram_identity("code")
+            self.assertEqual(error.exception.status_code, 502)
+
+    def test_bad_state_never_contacts_database_or_instagram(self):
+        with TestClient(app) as client, patch("backend.instagram.database") as database:
+            for state in ("wrong", "é"):
+                response = client.get("/auth/instagram/callback", params={"state": state, "code": "code"})
+                self.assertEqual(response.status_code, 400)
+            database.assert_not_called()
+        self.urlopen.assert_not_called()
+
+    def test_missing_config_never_contacts_database(self):
+        with patch.dict(os.environ, {"INSTAGRAM_APP_ID": ""}), TestClient(app) as client:
+            with patch("backend.instagram.database") as database:
+                self.assertEqual(client.get("/auth/instagram/start").status_code, 503)
+                database.assert_not_called()
+
+
+@unittest.skipUnless(os.environ.get("TEST_DATABASE_URL"), "Needs a disposable PostgreSQL database")
+class InstagramDatabaseTests(unittest.TestCase):
+    def setUp(self):
+        # Destructive tests: disposable PostgreSQL only, never live Supabase.
+        url = make_conninfo(os.environ["TEST_DATABASE_URL"], sslmode="disable")
+        self.connection = psycopg.connect(url, autocommit=True)
+        self.addCleanup(self.connection.close)
+        self.connection.execute("truncate public.creators, public.posts, public.login_states cascade")
+        self.enterContext(patch.dict(os.environ, {**ENV, "DATABASE_URL": url}))
+        self.client = self.enterContext(TestClient(app, base_url="https://testserver"))
+        self.identity = {"user_id": "123", "username": "demo", "name": "Demo"}
+        self.media = [MEDIA]
+        self.urlopen = self.enterContext(patch("backend.instagram.urlopen", side_effect=self.provider))
+
+    def provider(self, request, **kwargs):
+        if request.full_url == "https://api.instagram.com/oauth/access_token":
+            result = {"data": [{"access_token": "private-provider-token"}]}
+        elif "/me?" in request.full_url:
+            result = {"data": [self.identity]}
+        else:
+            result = {"data": self.media}
+        return io.StringIO(json.dumps(result))
+
+    def start(self, client=None):
+        client = client or self.client
+        response = client.get("/auth/instagram/start", follow_redirects=False)
+        self.assertEqual(response.status_code, 302)
+        self.assertIn("HttpOnly", response.headers["set-cookie"])
+        self.assertIn("Secure", response.headers["set-cookie"])
+        query = parse_qs(urlsplit(response.headers["location"]).query)
+        self.assertEqual(query["scope"], ["instagram_business_basic"])
+        return query["state"][0]
+
+    def login(self, client=None):
+        client = client or self.client
+        state = self.start(client)
+        response = client.get("/auth/instagram/callback", params={"state": state, "code": "code"},
+                              follow_redirects=False)
+        self.assertEqual(response.status_code, 303, response.text)
+        self.assertEqual(response.headers["location"], ENV["CAMEO_APP_URL"])
+        return response
+
+    def test_sign_in_profile_personalized_feed_and_logout(self):
+        self.login()
+        user_id = self.client.get("/me").json()["id"]
+        token = self.client.cookies.get("cameo_session")
+        stored = self.connection.execute("select token_hash from public.member_sessions").fetchone()[0]
+        self.assertEqual(stored, token_hash(token))
+        self.assertNotEqual(stored, token)
+        profile = self.client.get("/me/profile").json()
+        self.assertEqual(profile["username"], "demo")
+        self.assertEqual(profile["roles"], [])
+        body = {"name": "My name", "bio": "A model", "roles": ["model"], "styles": ["streetwear"]}
+        response = self.client.patch("/me/profile", json=body, headers=ORIGIN)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["roles"], ["model"])
+        for username, role in (("designer", "fashion_designer"), ("peer", "model")):
+            import_posts(self.connection, [{"id": username, "platform": "instagram",
+                "url": f"https://www.instagram.com/reel/{username}/",
+                "creator": {"username": username, "profile_url": f"https://www.instagram.com/{username}/"}}])
+            tag_creator(self.connection, username, roles=[role])
+        result = self.client.get("/me/feed").json()
+        self.assertEqual([p["id"] for p in result], ["designer", "peer"])
+        self.assertTrue(all(p["creator"]["member_id"] is None for p in result))
+        public = self.client.get("/feed").json()
+        own = next(p for p in public if p["id"] == "OWN_REEL")
+        self.assertEqual(own["creator"]["member_id"], user_id)
+        self.assertEqual(len(self.client.get("/catalog").json()["roles"]), 5)
+        self.assertEqual(self.client.post("/auth/logout", headers=ORIGIN).status_code, 204)
+        self.client.cookies.set("cameo_session", token)
+        self.assertEqual(self.client.get("/me").status_code, 401)
+
+    def test_returning_user_reuses_identity_and_preserves_edits(self):
+        self.login()
+        before = self.client.get("/me").json()
+        old_token = self.client.cookies.get("cameo_session")
+        self.client.patch("/me/profile", headers=ORIGIN,
+                          json={"name": "Chosen name", "bio": "My bio", "roles": ["model"], "styles": []})
+        self.identity["username"] = "renamed"
+        self.login()
+        self.assertEqual(self.client.get("/me").json(), before)
+        profile = self.client.get("/me/profile").json()
+        self.assertEqual(profile["name"], "Chosen name")
+        self.assertEqual(profile["bio"], "My bio")
+        self.assertEqual(profile["roles"], ["model"])
+        self.assertEqual(profile["username"], "renamed")
+        self.assertEqual(self.connection.execute("select count(*) from public.member_profiles").fetchone()[0], 1)
+        self.assertEqual(self.connection.execute("select count(*) from public.posts").fetchone()[0], 1)
+        self.assertIsNone(self.connection.execute("select 1 from public.member_sessions where token_hash=%s",
+                                                (token_hash(old_token),)).fetchone())
+
+    def test_expired_denied_and_replayed_states(self):
+        state = self.start()
+        self.connection.execute("update public.login_states set expires_at = now() - interval '1 second'")
+        self.assertEqual(self.client.get("/auth/instagram/callback", params={"state": state, "code": "code"}).status_code, 400)
+        state = self.start()
+        self.assertEqual(self.client.get("/auth/instagram/callback", params={"state": state, "error": "denied"}).status_code, 400)
+        self.assertEqual(self.client.get("/auth/instagram/callback", params={"state": state, "code": "code"}).status_code, 400)
+        self.urlopen.assert_not_called()
+
+    def test_provider_failure_leaves_no_partial_member(self):
+        state = self.start()
+        self.urlopen.side_effect = HTTPError("https://api.instagram.com", 500, "private-provider-token", {}, None)
+        response = self.client.get("/auth/instagram/callback", params={"state": state, "code": "code"})
+        self.assertEqual(response.status_code, 502)
+        self.assertNotIn("private-provider-token", response.text)
+        self.assertEqual(self.connection.execute("select count(*) from public.member_profiles").fetchone()[0], 0)
+        self.assertEqual(self.connection.execute("select count(*) from public.member_sessions").fetchone()[0], 0)
+        self.assertEqual(self.connection.execute("select count(*) from public.login_states").fetchone()[0], 0)
+
+    def test_conflicting_identity_does_not_take_over_a_member(self):
+        self.login()
+        original = self.client.get("/me").json()
+        self.identity["user_id"] = "999"
+        state = self.start()
+        response = self.client.get("/auth/instagram/callback", params={"state": state, "code": "code"})
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(self.client.get("/me").json(), original)
+        self.assertEqual(self.connection.execute("select count(*) from public.member_profiles").fetchone()[0], 1)
+
+    def test_no_reels_still_allows_sign_in(self):
+        self.media = []
+        self.login()
+        self.assertEqual(self.client.get("/me").status_code, 200)
+        self.assertEqual(self.client.get("/me/feed").json(), [])
+
+    def test_profile_validation_and_cross_origin_writes(self):
+        self.login()
+        body = {"name": "Changed", "bio": "Changed", "roles": ["unknown"], "styles": []}
+        self.assertEqual(self.client.patch("/me/profile", json=body, headers=ORIGIN).status_code, 422)
+        self.assertEqual(self.client.get("/me/profile").json()["name"], "Demo")
+        body["roles"] = ["model"]
+        self.assertEqual(self.client.patch("/me/profile", json=body, headers={"Origin": "https://evil.example"}).status_code, 403)
+        self.assertEqual(self.client.post("/auth/logout").status_code, 403)
+        self.assertEqual(self.client.get("/me").status_code, 200)
+
+    def test_session_expiry(self):
+        self.login()
+        self.connection.execute("update public.member_sessions set expires_at=now()-interval '1 second'")
+        self.assertEqual(self.client.get("/me/profile").status_code, 401)
+
+    def test_profiles_are_scoped_to_the_signed_in_user(self):
+        self.login()
+        original = self.client.get("/me/profile").json()
+        other = self.enterContext(TestClient(app, base_url="https://testserver"))
+        self.identity = {"user_id": "456", "username": "other", "name": "Other"}
+        self.media = []
+        self.login(other)
+        body = {"id": original["id"], "name": "Second member", "bio": "", "roles": [], "styles": []}
+        self.assertEqual(other.patch("/me/profile", headers=ORIGIN, json=body).status_code, 200)
+        self.assertEqual(self.client.get("/me/profile").json(), original)
+        self.assertEqual(other.get("/me/profile").json()["name"], "Second member")
+
+
+if __name__ == "__main__":
+    unittest.main()

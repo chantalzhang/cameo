@@ -5,9 +5,12 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Cookie, Depends, HTTPException
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel
+
+
+from backend.sessions import session_user
 
 
 router = APIRouter()
@@ -21,7 +24,10 @@ class AuthUser(BaseModel):
 
 def get_current_user(
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
+    session: Annotated[str | None, Cookie(alias="cameo_session")] = None,
 ) -> AuthUser:
+    if credentials is None and session:
+        return AuthUser(id=session_user(session))
     if credentials is None:
         raise HTTPException(status_code=401, detail="Sign in required.",
                             headers={"WWW-Authenticate": "Bearer"})

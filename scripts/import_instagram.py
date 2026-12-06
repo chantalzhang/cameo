@@ -8,6 +8,7 @@ import sys
 
 import psycopg
 from psycopg import sql
+from psycopg.rows import tuple_row
 
 
 POST_METADATA = (
@@ -19,12 +20,12 @@ POST_METADATA = (
 def import_posts(connection, posts):
     if not isinstance(posts, list) or not posts:
         raise ValueError("Expected a non-empty array of saved Instagram Reels.")
-    with connection.transaction():
+    with connection.transaction(), connection.cursor(row_factory=tuple_row) as cursor:
         for post in posts:
             if post["platform"] != "instagram":
                 raise ValueError("Only Instagram records are supported.")
             creator = post["creator"]
-            creator_id = connection.execute("""
+            creator_id = cursor.execute("""
                 insert into public.creators (username, name, profile_url, bio, website, category)
                 values (%s, %s, %s, %s, %s, %s)
                 on conflict (lower(username)) do update set
