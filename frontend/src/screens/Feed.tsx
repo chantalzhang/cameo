@@ -40,7 +40,7 @@ function platformName(platform: FeedVideo['platform']) {
   return platform === 'tiktok' ? 'TikTok' : 'Instagram'
 }
 
-function Reel({ reel, creator, active, nearby, muted, setMuted, suspended, liked, likeEnabled, likeDisabled, onSwipe, onLike, onDetails }: ReelProps) {
+function Reel({ reel, creator, matchNiche, active, nearby, muted, setMuted, suspended, liked, likeEnabled, likeDisabled, onSwipe, onLike, onDetails }: ReelProps) {
   const swipeStart = useRef<{ x: number; y: number } | null>(null)
   const videoRef = useRef<HTMLVideoElement>(null)
   const tapTimer = useRef<number | undefined>(undefined)
@@ -210,14 +210,23 @@ function Reel({ reel, creator, active, nearby, muted, setMuted, suspended, liked
       )}
 
       <div className="feed-creator-bar">
-        <button
-          className="feed-handle"
-          type="button"
-          onClick={() => onDetails('creator')}
-          aria-label={`About ${creator.handle}`}
-        >
-          {creator.handle}
-        </button>
+        <div className="feed-creator-info">
+          <button
+            className="feed-handle"
+            type="button"
+            onClick={() => onDetails('creator')}
+            aria-label={`About ${creator.handle}`}
+          >
+            {creator.handle}
+          </button>
+          {matchNiche && (
+            <span className="feed-match-niche" aria-label={`Suggested collaboration niche: ${matchNiche}`} title={matchNiche}>
+              <span className="feed-match-niche-label">Collab fit</span>
+              <span aria-hidden="true">·</span>
+              <span className="feed-match-niche-value">{matchNiche}</span>
+            </span>
+          )}
+        </div>
 
         <div className="flex shrink-0 items-center gap-2">
           {(reel.sourceUrl || reel.videoUrl) && <button className="feed-source" type="button" aria-label={`Watch on ${sourceLabel}`} onClick={() => onDetails('source')}>

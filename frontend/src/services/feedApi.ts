@@ -52,6 +52,7 @@ export interface LiveReelEntry {
   memberId?: string
   mutualName?: string
   reason?: string
+  matchNiche?: string
   liked: boolean
 }
 
@@ -134,6 +135,8 @@ function toEntry(row: LiveFeedPost): LiveReelEntry[] {
     memberId,
     mutualName: row.introduction?.mutual_name || row.introduction?.mutualCreatorName || undefined,
     reason: recommendationReason(row),
+    matchNiche: [...(row.recommendation?.complementary_roles ?? []), ...(row.recommendation?.liked_roles ?? [])]
+      .find(tag => tag.label.trim())?.label.trim(),
     liked: row.liked === true,
   }]
 }
