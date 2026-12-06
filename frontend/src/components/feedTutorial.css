@@ -1,0 +1,64 @@
+.feed-tutorial {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: min(calc(100% - 32px), 386px);
+  height: fit-content;
+  max-height: calc(100dvh - 32px);
+  box-sizing: border-box;
+  overflow: auto;
+  padding: 24px;
+  border: 1px solid #454545;
+  border-radius: 20px;
+  background: #151515;
+  color: #fff;
+}
+
+.feed-tutorial::backdrop { background: rgb(0 0 0 / 86%); }
+
+.feed-tutorial-skip {
+  display: block;
+  margin-inline-start: auto;
+  min-height: 44px;
+  color: #d0d0d0;
+  font-size: 13px;
+}
+
+.feed-tutorial-content { display: grid; gap: 10px; }
+
+.feed-tutorial-illustration {
+  display: grid;
+  height: 130px;
+  margin-block: 12px;
+  place-items: center;
+  border: 1px solid #373737;
+  border-radius: 14px;
+  color: #e4c689;
+}
+
+.feed-tutorial h2 {
+  font-family: var(--cameo-display);
+  font-size: 27px;
+}
+
+.feed-tutorial p { color: #dadada; font-size: 14px; line-height: 1.5; }
+
+.feed-tutorial-actions {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-top: 24px;
+}
+
+.feed-tutorial-actions span { color: #d0d0d0; font-size: 13px; }
+
+.feed-tutorial-actions button {
+  min-height: 44px;
+  padding: 0 16px;
+  border-radius: 999px;
+  background: #f0e9df;
+  color: #171717;
+  font-size: 14px;
+  font-weight: 600;
+}

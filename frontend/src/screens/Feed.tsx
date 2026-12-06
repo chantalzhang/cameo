@@ -3,6 +3,7 @@ import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { KeyboardEvent, MouseEvent } from 'react'
 import { Link } from 'react-router-dom'
+import FeedTutorial, { completeFeedTutorial, shouldShowFeedTutorial } from '../components/FeedTutorial'
 import { PlatformIcon } from '../components/PlatformIcon'
 import { feedVideos, getAcquaintance, getCreator } from '../data/mock'
 import type { FeedVideo, PublicProfilePreview } from '../data/types'
@@ -20,6 +21,7 @@ interface ReelEntry extends Omit<LiveReelEntry, 'creator' | 'liked' | 'postId'> 
 interface ReelProps extends ReelEntry {
   active: boolean
   nearby: boolean
+  warming: boolean
   muted: boolean
   setMuted: (muted: boolean) => void
   suspended: boolean
@@ -40,7 +42,7 @@ function platformName(platform: FeedVideo['platform']) {
   return platform === 'tiktok' ? 'TikTok' : 'Instagram'
 }
 
-function Reel({ reel, creator, matchNiche, active, nearby, muted, setMuted, suspended, liked, likeEnabled, likeDisabled, onSwipe, onLike, onDetails }: ReelProps) {
+function Reel({ reel, creator, matchNiche, active, nearby, warming, muted, setMuted, suspended, liked, likeEnabled, likeDisabled, onSwipe, onLike, onDetails }: ReelProps) {
   const swipeStart = useRef<{ x: number; y: number } | null>(null)
   const videoRef = useRef<HTMLVideoElement>(null)
   const tapTimer = useRef<number | undefined>(undefined)
@@ -49,7 +51,7 @@ function Reel({ reel, creator, matchNiche, active, nearby, muted, setMuted, susp
   const [autoplayBlocked, setAutoplayBlocked] = useState(false)
   const [unavailable, setUnavailable] = useState(false)
   const reduceMotion = useReducedMotion()
-  const shouldPlay = active && !suspended && !userPaused
+  const shouldPlay = active && !suspended && !warming && !userPaused
 
   useEffect(() => {
     const video = videoRef.current
@@ -133,7 +135,7 @@ function Reel({ reel, creator, matchNiche, active, nearby, muted, setMuted, susp
         autoPlay={shouldPlay && muted}
         loop
         playsInline
-        preload={active ? 'auto' : nearby ? 'metadata' : 'none'}
+        preload={active || warming ? 'auto' : nearby ? 'metadata' : 'none'}
         aria-hidden="true"
         onPlay={() => {
           setPlaying(true)
@@ -339,6 +341,7 @@ export function Feed({ publicFeed = false }: { publicFeed?: boolean }) {
 }
 
 function FeedContent({ mode, preview, feedKey }: { mode: FeedMode; preview?: PublicProfilePreview; feedKey: string }) {
+  const [showTutorial, setShowTutorial] = useState(shouldShowFeedTutorial)
   const [snapshot] = useState(() => {
     const recent = feedSnapshots.get(feedKey)
     return recent && Date.now() - recent.fetchedAt < 120_000 ? recent : undefined
@@ -552,7 +555,8 @@ function FeedContent({ mode, preview, feedKey }: { mode: FeedMode; preview?: Pub
             key={entry.reel.id}
             {...entry}
             active={index === activeIndex}
-            nearby={Math.abs(index - activeIndex) <= 1}
+            nearby={Math.abs(index - activeIndex) <= 1 || (showTutorial && index < 3)}
+            warming={showTutorial && index < 3}
             muted={muted}
             setMuted={setMuted}
             suspended={suspended || !!details}
@@ -590,6 +594,13 @@ function FeedContent({ mode, preview, feedKey }: { mode: FeedMode; preview?: Pub
           </motion.div>
         )}
       </AnimatePresence>
+      {showTutorial && (
+        <FeedTutorial canLike={mode === 'member' || mode === 'demo'} onDone={() => {
+          completeFeedTutorial()
+          setShowTutorial(false)
+          requestAnimationFrame(() => scrollerRef.current?.focus({ preventScroll: true }))
+        }} />
+      )}
       <ReelDialog details={details} onClose={() => setDetails(null)} />
     </main>
   )
