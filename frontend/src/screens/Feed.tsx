@@ -160,14 +160,22 @@ function Reel({ reel, creator, active, nearby, muted, setMuted, suspended, liked
 
       {!reel.videoUrl && (
         active && !suspended && reel.embedUrl ? (
-          <iframe
-            className="feed-live-player"
-            src={reel.embedUrl}
-            title={`${sourceLabel} reel by ${creator.handle}`}
-            allow="encrypted-media; picture-in-picture; fullscreen"
-            sandbox="allow-scripts allow-same-origin allow-popups"
-            allowFullScreen
-          />
+          <div className="feed-live-frame" data-platform={reel.platform}>
+            <iframe
+              className="feed-live-player"
+              src={reel.embedUrl}
+              title={`${sourceLabel} reel by ${creator.handle}`}
+              allow="encrypted-media; picture-in-picture; fullscreen"
+              sandbox="allow-scripts allow-same-origin allow-popups"
+              allowFullScreen
+              scrolling="no"
+            />
+            {reel.platform === 'instagram' && (
+              <div className="feed-live-swipe" aria-hidden="true">
+                <span /><span /><span /><span />
+              </div>
+            )}
+          </div>
         ) : (
           <div className="feed-live-preview">
             <span className="feed-details-meta">{sourceLabel}</span>

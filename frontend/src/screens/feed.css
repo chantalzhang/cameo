@@ -291,10 +291,45 @@
   pointer-events: auto;
 }
 
-.feed-live-player {
+.feed-live-frame {
   position: absolute;
   inset: calc(82px + var(--cameo-safe-top)) 16px auto;
   width: calc(100% - 32px);
   height: calc(100% - var(--cameo-nav-height) - var(--cameo-safe-top) - 154px);
-  border: none;
+  overflow: clip;
 }
+
+.feed-live-player {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+
+.feed-live-frame[data-platform='instagram'] {
+  /* Keep the embed header, video and source area inside the reel. */
+  max-height: calc((100cqw - 32px) * 1.25 + 104px);
+}
+
+.feed-reel {
+  container-type: inline-size;
+}
+
+.feed-live-swipe {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-columns: 1fr min(88px, 30%) 1fr;
+  grid-template-rows: 1fr min(100px, 26%) 1fr;
+  pointer-events: none;
+}
+
+.feed-live-swipe span {
+  pointer-events: auto;
+  touch-action: pan-y;
+}
+
+.feed-live-swipe span:nth-child(1) { grid-area: 1 / 1 / 2 / 4; }
+.feed-live-swipe span:nth-child(2) { grid-area: 2 / 1 / 3 / 2; }
+.feed-live-swipe span:nth-child(3) { grid-area: 2 / 3 / 3 / 4; }
+.feed-live-swipe span:nth-child(4) { grid-area: 3 / 1 / 4 / 4; }
