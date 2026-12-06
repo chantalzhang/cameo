@@ -11,11 +11,13 @@ from psycopg.rows import dict_row
 from backend.auth import AuthUser, get_current_user, router as auth_router
 from backend.instagram import read_profile, router as instagram_router
 from backend.sessions import database
+from backend.matches import router as matches_router
 
 
 app = FastAPI(title="CAMEO")
 app.include_router(auth_router)
 app.include_router(instagram_router)
+app.include_router(matches_router)
 if app_url := os.environ.get("CAMEO_APP_URL"):
     parsed = urlsplit(app_url)
     app.add_middleware(CORSMiddleware, allow_origins=[f"{parsed.scheme}://{parsed.netloc}"],
