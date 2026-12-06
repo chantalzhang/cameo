@@ -1,6 +1,6 @@
 # CAMEO
 
-CAMEO is a mobile-first demo for finding creative collaborators through mutual acquaintances.
+CAMEO is a mobile-first app for finding creative collaborators.
 
 ## Run the app
 
@@ -15,13 +15,13 @@ For the installable build, run `npm run build` followed by `npm run preview`. De
 
 ## Demo workflow
 
-Either login button starts a local preview session. In **Feed**, scroll vertically between reels and tap a creator's heart to signal collaboration interest. The creator handle and platform button show the clip's context and credited source. In **Matches**, open an introduction, send a group message, or tap a creator portrait to open its trailer. The demo automatically prepares a trailer for each match. An animated ring marks trailers that are ready to watch.
+**Link TikTok** starts the local demo. **Link Instagram** starts real sign-in, and **Browse live feed** opens the public catalog. In **Feed**, scroll vertically between reels and tap a creator's heart to signal collaboration interest. The creator handle and platform button show the clip's context and credited source. In **Matches**, open an introduction, send a group message, or tap a creator portrait to open its trailer. The demo automatically prepares a trailer for each match. An animated ring marks trailers that are ready to watch.
 
 The sample contains fictional profiles, group conversations, and platform attributions. [Media credits](MEDIA_CREDITS.md) list the licensed sources for the stock videos and edited trailer previews. The login illustration and fictional portraits are generated replacements for the reference images.
 
 ## Integration
 
 - `src/data/` holds typed fixtures and media references.
-- `src/state/` manages the local session and persists collaboration state in the browser.
-- `src/services/trailerService.ts` defines the async trailer job contract. The store currently uses the demo implementation in `src/services/demoTrailerService.ts`.
-- `src/screens/` contains the routed React views. The live app will need authenticated platform connections, server-backed social data, and group moderation.
+- `src/state/` keeps demo state in the browser and loads signed-in data with the server session.
+- `src/services/` contains the feed, account, and match API adapters. The demo trailer service serves local previews, and live matches provide their trailer status and media URL through FastAPI.
+- `src/screens/` contains the routed React views. Live conversations require the match API to confirm eligibility.

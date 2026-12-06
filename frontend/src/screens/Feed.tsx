@@ -1,17 +1,20 @@
 import { Heart, Play, Volume2, VolumeX, X } from 'lucide-react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { KeyboardEvent, MouseEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { PlatformIcon } from '../components/PlatformIcon'
 import { feedVideos, getAcquaintance, getCreator } from '../data/mock'
-import type { Creator, FeedVideo } from '../data/types'
+import type { FeedVideo } from '../data/types'
+import { feedPageSize, loadLiveFeed } from '../services/feedApi'
+import type { LiveReelEntry } from '../services/feedApi'
 import { useCameoStore } from '../state/useCameoStore'
 import './feed.css'
 
-interface ReelEntry {
-  reel: FeedVideo
-  creator: Creator
+interface ReelEntry extends Omit<LiveReelEntry, 'creator' | 'liked' | 'postId'> {
+  creator: LiveReelEntry['creator'] & { interests?: string[] }
+  liked?: boolean
+  demo?: boolean
 }
 
 interface ReelProps extends ReelEntry {
@@ -21,26 +24,29 @@ interface ReelProps extends ReelEntry {
   setMuted: (muted: boolean) => void
   suspended: boolean
   liked: boolean
+  likeEnabled: boolean
+  likeDisabled: boolean
   onLike: () => void
   onDetails: (view: 'creator' | 'source') => void
 }
 
-const entries = feedVideos.flatMap((reel) => {
+const demoEntries: ReelEntry[] = feedVideos.flatMap((reel) => {
   const creator = getCreator(reel.creatorId)
-  return creator ? [{ reel, creator }] : []
+  return creator ? [{ reel, creator, demo: true, mutualName: getAcquaintance(reel.mutualId)?.name }] : []
 })
 
 function platformName(platform: FeedVideo['platform']) {
   return platform === 'tiktok' ? 'TikTok' : 'Instagram'
 }
 
-function Reel({ reel, creator, active, nearby, muted, setMuted, suspended, liked, onLike, onDetails }: ReelProps) {
+function Reel({ reel, creator, active, nearby, muted, setMuted, suspended, liked, likeEnabled, likeDisabled, onLike, onDetails }: ReelProps) {
   const videoRef = useRef<HTMLVideoElement>(null)
   const tapTimer = useRef<number | undefined>(undefined)
   const [playing, setPlaying] = useState(false)
   const [userPaused, setUserPaused] = useState(false)
   const [autoplayBlocked, setAutoplayBlocked] = useState(false)
   const [unavailable, setUnavailable] = useState(false)
+  const [embedOpen, setEmbedOpen] = useState(false)
   const reduceMotion = useReducedMotion()
   const shouldPlay = active && !suspended && !userPaused
 
@@ -74,6 +80,10 @@ function Reel({ reel, creator, active, nearby, muted, setMuted, suspended, liked
     tapTimer.current = undefined
   }, [active, suspended])
 
+  useEffect(() => {
+    if (!active || suspended) setEmbedOpen(false)
+  }, [active, suspended])
+
   function togglePlayback() {
     const video = videoRef.current
     if (!video || unavailable) return
@@ -97,7 +107,7 @@ function Reel({ reel, creator, active, nearby, muted, setMuted, suspended, liked
     if (tapTimer.current !== undefined) {
       window.clearTimeout(tapTimer.current)
       tapTimer.current = undefined
-      if (!liked) onLike()
+      if (likeEnabled && !likeDisabled && !liked) onLike()
       return
     }
     tapTimer.current = window.setTimeout(() => {
@@ -113,10 +123,10 @@ function Reel({ reel, creator, active, nearby, muted, setMuted, suspended, liked
       data-reel-id={reel.id}
       inert={!active}
       aria-hidden={!active}
-      aria-label={reel.caption}
+      aria-label={reel.caption || `Reel by ${creator.handle}`}
     >
-      <img className="feed-media" src={reel.poster} alt="" loading={nearby ? 'eager' : 'lazy'} />
-      <video
+      {reel.poster && <img className="feed-media" src={reel.poster} alt="" loading={nearby ? 'eager' : 'lazy'} />}
+      {reel.videoUrl && <video
         ref={videoRef}
         className="feed-media"
         poster={reel.poster}
@@ -137,9 +147,9 @@ function Reel({ reel, creator, active, nearby, muted, setMuted, suspended, liked
           setUnavailable(true)
         }}
         onLoadedData={() => setUnavailable(false)}
-      />
+      />}
       <div className="feed-scrim" aria-hidden="true" />
-      <button
+      {reel.videoUrl && <button
         className="feed-playback"
         type="button"
         onClick={handleVideoTap}
@@ -149,8 +159,40 @@ function Reel({ reel, creator, active, nearby, muted, setMuted, suspended, liked
         {active && !playing && !unavailable && (userPaused || autoplayBlocked) && (
           <span className="feed-play-icon"><Play size={25} fill="currentColor" aria-hidden="true" /></span>
         )}
-      </button>
+      </button>}
       {unavailable && <p className="feed-unavailable" role="status">Video unavailable</p>}
+
+      {!reel.videoUrl && (
+        active && !suspended && embedOpen && reel.embedUrl ? (
+          <>
+            <iframe
+              className="feed-live-player"
+              src={reel.embedUrl}
+              title={`${sourceLabel} reel by ${creator.handle}`}
+              allow="encrypted-media; picture-in-picture; fullscreen"
+              sandbox="allow-scripts allow-same-origin allow-popups"
+              allowFullScreen
+            />
+            <button className="feed-live-close" type="button" onClick={() => setEmbedOpen(false)} aria-label="Close player">
+              <X size={18} aria-hidden="true" />
+            </button>
+          </>
+        ) : (
+          <div className="feed-live-preview">
+            <span className="feed-details-meta">{sourceLabel}</span>
+            {reel.caption && <p>{reel.caption}</p>}
+            {reel.embedUrl ? (
+              <button className="feed-live-action" type="button" onClick={() => setEmbedOpen(true)}>
+                <Play size={16} aria-hidden="true" /> Play {sourceLabel} reel
+              </button>
+            ) : reel.sourceUrl ? (
+              <a className="feed-live-action" href={reel.sourceUrl} target="_blank" rel="noreferrer">
+                View on {sourceLabel}
+              </a>
+            ) : null}
+          </div>
+        )
+      )}
 
       <div className="feed-creator-bar">
         <button
@@ -163,10 +205,10 @@ function Reel({ reel, creator, active, nearby, muted, setMuted, suspended, liked
         </button>
 
         <div className="flex shrink-0 items-center gap-2">
-          <button className="feed-source" type="button" aria-label={`Watch on ${sourceLabel}`} onClick={() => onDetails('source')}>
+          {(reel.sourceUrl || reel.videoUrl) && <button className="feed-source" type="button" aria-label={`Watch on ${sourceLabel}`} onClick={() => onDetails('source')}>
             <PlatformIcon platform={reel.platform} size={20} />
-          </button>
-          <motion.button
+          </button>}
+          {likeEnabled && <motion.button
             className="feed-like"
             type="button"
             initial={false}
@@ -175,10 +217,11 @@ function Reel({ reel, creator, active, nearby, muted, setMuted, suspended, liked
             transition={{ duration: 0.22, ease: 'easeOut' }}
             aria-label={`Cameo like for ${creator.handle}`}
             aria-pressed={liked}
+            disabled={likeDisabled}
             onClick={onLike}
           >
             <Heart size={20} strokeWidth={1.65} fill={liked ? 'currentColor' : 'none'} aria-hidden="true" />
-          </motion.button>
+          </motion.button>}
         </div>
       </div>
     </article>
@@ -196,8 +239,6 @@ function ReelDialog({ details, onClose }: {
     if (details && dialog && !dialog.open) dialog.showModal()
     if (!details && dialog?.open) dialog.close()
   }, [details])
-
-  const acquaintance = details && getAcquaintance(details.reel.mutualId)
 
   return (
     <dialog
@@ -217,25 +258,26 @@ function ReelDialog({ details, onClose }: {
           {details.view === 'creator' ? (
             <>
               <div className="feed-details-person">
-                <img src={details.creator.avatar} alt="" width="48" height="48" />
+                {details.creator.avatar && <img src={details.creator.avatar} alt="" width="48" height="48" />}
                 <div>
                   <h2 id="feed-details-heading">{details.creator.name}</h2>
                   <p className="feed-details-meta">{details.creator.handle}</p>
                 </div>
               </div>
-              {acquaintance && <p className="feed-details-meta">Connected through {acquaintance.name}</p>}
+              {details.mutualName && <p className="feed-details-meta">Connected through {details.mutualName}</p>}
+              {details.reason && <p>{details.reason}</p>}
               <p>{details.creator.bio}</p>
               <p className="feed-details-meta">{details.reel.category}</p>
               <p>{details.reel.caption}</p>
-              <p className="feed-details-interests">Open to {details.creator.interests.join(', ')}.</p>
+              {details.creator.interests?.length ? <p className="feed-details-interests">Open to {details.creator.interests.join(', ')}.</p> : null}
             </>
           ) : (
             <>
               <h2 id="feed-details-heading">{platformName(details.reel.platform)} preview</h2>
               <p>{details.reel.caption}</p>
-              <p className="feed-details-meta">This demo uses stock footage with fictional creator and platform credits.</p>
+              {details.demo && <p className="feed-details-meta">This demo uses stock footage with fictional creator and platform credits.</p>}
               <a className="feed-details-link" href={details.reel.sourceUrl || details.reel.videoUrl} target="_blank" rel="noreferrer">
-                View footage source
+                {details.demo ? 'View footage source' : details.reel.sourceUrl ? `View on ${platformName(details.reel.platform)}` : 'View video'}
               </a>
             </>
           )}
@@ -245,17 +287,98 @@ function ReelDialog({ details, onClose }: {
   )
 }
 
-export function Feed() {
+interface FeedPage {
+  entries: LiveReelEntry[]
+  offset: number
+  done: boolean
+  excluded: string[]
+  notice?: string
+}
+
+type FeedMode = 'member' | 'public' | 'demo'
+const initialPage: FeedPage = { entries: [], offset: 0, done: false, excluded: [] }
+
+function mergeFeedEntries(existing: LiveReelEntry[], incoming: LiveReelEntry[]) {
+  const byId = new Map(existing.map((entry) => [entry.reel.id, entry]))
+  for (const entry of incoming) byId.set(entry.reel.id, entry)
+  return [...byId.values()]
+}
+
+export function Feed({ publicFeed = false }: { publicFeed?: boolean }) {
+  const memberId = useCameoStore((state) => state.session?.kind === 'live' ? state.session.memberId : undefined)
+  const mode = publicFeed ? 'public' : memberId ? 'member' : 'demo'
+  return <FeedContent key={mode === 'member' ? `member:${memberId}` : mode} mode={mode} />
+}
+
+function FeedContent({ mode }: { mode: FeedMode }) {
   const scrollerRef = useRef<HTMLDivElement>(null)
   const [activeIndex, setActiveIndex] = useState(0)
   const [suspended, setSuspended] = useState(document.hidden)
   const [details, setDetails] = useState<(ReelEntry & { view: 'creator' | 'source' }) | null>(null)
-  const [matchedCreator, setMatchedCreator] = useState<Creator | null>(null)
+  const [matchedCreator, setMatchedCreator] = useState<ReelEntry['creator'] | null>(null)
+  const [page, setPage] = useState(initialPage)
+  const [loading, setLoading] = useState(false)
+  const [likeNotice, setLikeNotice] = useState('')
+  const [pendingLike, setPendingLike] = useState<string | null>(null)
+  const newestSeen = useRef(0)
+  const pageRequest = useRef<AbortController | null>(null)
+  const likeInFlight = useRef(false)
+  const mounted = useRef(false)
+  const entries: ReelEntry[] = mode === 'demo' ? demoEntries : page.entries
   const muted = useCameoStore((state) => state.muted)
   const setMuted = useCameoStore((state) => state.setMuted)
   const likedIds = useCameoStore((state) => state.likedCreatorIds)
   const toggleLike = useCameoStore((state) => state.toggleLike)
+  const likeMember = useCameoStore((state) => state.likeMember)
   const reduceMotion = useReducedMotion()
+
+  const fetchPage = useCallback(async (offset: number, excluded: string[] = [], refresh = false) => {
+    if (mode === 'demo' || (pageRequest.current && !refresh)) return
+    pageRequest.current?.abort()
+    const request = new AbortController()
+    pageRequest.current = request
+    setLoading(true)
+    setPage((current) => ({ ...current, notice: undefined }))
+
+    try {
+      const result = await loadLiveFeed(mode, offset, request.signal, excluded)
+      if (request.signal.aborted) return
+      setPage((current) => {
+        const kept = refresh ? current.entries.slice(0, newestSeen.current + 1) : current.entries
+        return {
+          entries: mergeFeedEntries(kept, result.entries),
+          offset: offset + result.received,
+          done: result.received < feedPageSize,
+          excluded,
+        }
+      })
+    } catch (error: unknown) {
+      if (!request.signal.aborted) setPage((current) => ({
+        ...current,
+        notice: error instanceof Error ? error.message : 'The feed could not load.',
+      }))
+    } finally {
+      if (pageRequest.current === request) {
+        pageRequest.current = null
+        setLoading(false)
+      }
+    }
+  }, [mode])
+
+  useEffect(() => {
+    mounted.current = true
+    void fetchPage(0)
+    return () => {
+      mounted.current = false
+      pageRequest.current?.abort()
+      pageRequest.current = null
+    }
+  }, [fetchPage])
+
+  useEffect(() => {
+    if (mode === 'demo' || page.done || page.notice || loading || !entries.length) return
+    if (activeIndex >= entries.length - 3) void fetchPage(page.offset, page.excluded)
+  }, [activeIndex, entries.length, fetchPage, loading, mode, page.done, page.excluded, page.notice, page.offset])
 
   useEffect(() => {
     const scroller = scrollerRef.current
@@ -276,12 +399,15 @@ export function Feed() {
           next = indices.get(item)
         }
       }
-      if (next !== undefined) setActiveIndex(next)
+      if (next !== undefined) {
+        newestSeen.current = Math.max(newestSeen.current, next)
+        setActiveIndex(next)
+      }
     }, { root: scroller, threshold: [0, 0.49, 0.5, 0.51, 0.75, 1] })
 
     items.forEach((item) => observer.observe(item))
     return () => observer.disconnect()
-  }, [])
+  }, [entries])
 
   useEffect(() => {
     function onVisibilityChange() {
@@ -296,6 +422,31 @@ export function Feed() {
     const timer = window.setTimeout(() => setMatchedCreator(null), 4500)
     return () => window.clearTimeout(timer)
   }, [matchedCreator])
+
+  async function handleLike(entry: ReelEntry) {
+    if (mode === 'demo') {
+      if (toggleLike(entry.creator.id).matched) setMatchedCreator(entry.creator)
+      return
+    }
+
+    const target = entry.memberId
+    if (!target || entry.liked || likedIds.includes(target) || likeInFlight.current) return
+    likeInFlight.current = true
+    setPendingLike(target)
+    setLikeNotice('')
+    try {
+      const matched = await likeMember(target)
+      if (!mounted.current) return
+      if (matched) setMatchedCreator(entry.creator)
+      const excluded = page.entries.slice(0, newestSeen.current + 1).slice(-100).map((entry) => entry.postId)
+      await fetchPage(0, excluded, true)
+    } catch {
+      if (mounted.current) setLikeNotice('Could not send your like. Try again.')
+    } finally {
+      likeInFlight.current = false
+      if (mounted.current) setPendingLike(null)
+    }
+  }
 
   function scrollFromKeyboard(event: KeyboardEvent<HTMLDivElement>) {
     const direction = event.key === 'ArrowDown' || event.key === 'PageDown' ? 1
@@ -321,36 +472,47 @@ export function Feed() {
     <main className="feed-stage" aria-label="Feed">
       <header className="feed-header">
         <span className="feed-wordmark">cameo.</span>
-        <button
-          className="feed-mute"
-          type="button"
-          aria-label={muted ? 'Unmute video' : 'Mute video'}
-          onClick={changeMute}
-        >
-          {muted ? <VolumeX size={18} aria-hidden="true" /> : <Volume2 size={18} aria-hidden="true" />}
-        </button>
+        {entries[activeIndex]?.reel.videoUrl && (
+          <button
+            className="feed-mute"
+            type="button"
+            aria-label={muted ? 'Unmute video' : 'Mute video'}
+            onClick={changeMute}
+          >
+            {muted ? <VolumeX size={18} aria-hidden="true" /> : <Volume2 size={18} aria-hidden="true" />}
+          </button>
+        )}
       </header>
 
       <div className="feed-scroller" ref={scrollerRef} tabIndex={0} aria-label="Creator reels" onKeyDown={scrollFromKeyboard}>
-        {entries.map(({ reel, creator }, index) => (
+        {entries.map((entry, index) => (
           <Reel
-            key={reel.id}
-            reel={reel}
-            creator={creator}
+            key={entry.reel.id}
+            {...entry}
             active={index === activeIndex}
             nearby={Math.abs(index - activeIndex) <= 1}
             muted={muted}
             setMuted={setMuted}
             suspended={suspended || !!details}
-            liked={likedIds.includes(creator.id)}
-            onDetails={(view) => setDetails({ reel, creator, view })}
-            onLike={() => {
-              if (toggleLike(creator.id).matched) setMatchedCreator(creator)
-            }}
+            liked={Boolean(entry.liked || likedIds.includes(entry.creator.id))}
+            likeEnabled={mode === 'demo' || (mode === 'member' && Boolean(entry.memberId))}
+            likeDisabled={mode === 'member' && (Boolean(pendingLike) || Boolean(entry.liked || likedIds.includes(entry.creator.id)))}
+            onDetails={(view) => setDetails({ ...entry, view })}
+            onLike={() => void handleLike(entry)}
           />
         ))}
       </div>
 
+      {mode !== 'demo' && (!entries.length || page.notice || likeNotice) && (
+        <div className={entries.length ? 'feed-match-notice' : 'feed-live-preview'} role="status">
+          <p>{likeNotice || page.notice || (loading ? 'Loading feed…' : 'No posts to show yet.')}</p>
+          {page.notice && (
+            <button className="feed-live-action" type="button" onClick={() => void fetchPage(page.offset, page.excluded)}>
+              Retry
+            </button>
+          )}
+        </div>
+      )}
       <AnimatePresence>
         {matchedCreator && (
           <motion.div

@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import { motion } from 'motion/react'
-import { useLocation, useNavigate } from 'react-router-dom'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { footerPreviewSearch } from '../components/footerPreview'
 import { PlatformIcon } from '../components/PlatformIcon'
 import { feedVideos } from '../data/mock'
@@ -65,11 +65,21 @@ export default function Login({ compareButtons = false }: { compareButtons?: boo
             <PlatformIcon platform="tiktok" />
             Link TikTok
           </motion.button>
-          <motion.button whileTap={{ scale: 0.98 }} className="loft__button loft__button--instagram" type="button" aria-describedby="preview-signin" onClick={() => enterPreview('instagram')}>
-            <PlatformIcon platform="instagram" />
-            Link Instagram
-          </motion.button>
+          {compareButtons ? (
+            <motion.button whileTap={{ scale: 0.98 }} className="loft__button loft__button--instagram" type="button" aria-describedby="preview-signin" onClick={() => enterPreview('instagram')}>
+              <PlatformIcon platform="instagram" />
+              Link Instagram
+            </motion.button>
+          ) : (
+            <motion.a whileTap={{ scale: 0.98 }} className="loft__button loft__button--instagram" href="/auth/instagram/start">
+              <PlatformIcon platform="instagram" />
+              Link Instagram
+            </motion.a>
+          )}
         </div>
+        {!compareButtons && (
+          <Link to="/discover" className="mx-auto mt-2 text-sm underline underline-offset-4">Browse live feed</Link>
+        )}
       </main>
     </div>
   )

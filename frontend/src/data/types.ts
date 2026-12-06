@@ -69,5 +69,43 @@ export interface Cameo {
 }
 
 export interface DemoSession {
+  kind?: 'demo'
   platform: Platform
+}
+
+export interface LiveSession {
+  kind: 'live'
+  memberId: string
+  platform: 'instagram'
+}
+
+export type Session = DemoSession | LiveSession
+
+export interface LiveMatchPerson {
+  memberId: string
+  handle: string
+  name: string
+}
+
+export interface LiveMessage {
+  id: number
+  senderMemberId: string | null
+  kind: 'message' | 'collaboration_idea'
+  text: string
+  timestamp: string
+}
+
+export interface LiveTrailer {
+  status: 'processing' | 'ready' | 'failed'
+  videoUrl?: string
+  posterUrl?: string
+}
+
+export interface LiveMatch {
+  id: string
+  partner: LiveMatchPerson
+  mutual?: LiveMatchPerson
+  conversationMode?: 'adult_pair' | 'moderated_group'
+  idea: LiveMessage | null
+  trailer: LiveTrailer | null
 }

@@ -28,7 +28,9 @@ Use HTTPS for the demo. HTTP is accepted only for localhost development configur
   ```
 
   Empty arrays clear tags. Unknown slugs return 422. Instagram identity/username cannot be edited through this endpoint. Browser writes must send the configured frontend `Origin`.
-- `GET /me/feed?limit=20&offset=0` uses the saved roles/styles and excludes the signed-in member's own posts. Public `GET /feed` remains available. Each feed creator now has a nullable `member_id`: null means discovery-only, not a matchable member.
+- `GET /me/feed?limit=20&offset=0` uses saved roles and styles and excludes the signed-in member's own posts. Ties in profile fit are ranked by role and style tags shared with creators the member has liked, then by recency. Each post includes its `liked` state and four `recommendation` lists (`complementary_roles`, `profile_styles`, `liked_roles`, `liked_styles`) containing grounded `slug` and `label` pairs.
+- After a like, the client can keep viewed posts in place and refetch the unseen feed from offset zero with repeated `exclude=<post_id>` parameters. Exclusions are applied before pagination, with up to 100 IDs per request.
+- Public `GET /feed` remains available without private ranking signals. A nullable `creator.member_id` identifies whether a creator is eligible for a match.
 - `POST /auth/logout` revokes the current backend session and clears its cookie. This does not revoke the app's Instagram authorization.
 
 Sign-in imports up to three Reels found in the first 25 media items returned by Instagram. Non-Reel media is skipped; an account with no Reels can still sign in. Only metadata and official embed URLs are saved, not videos. Meta business integration access tokens are used during the callback and then discarded; reconnecting reruns authorization/import. Returning members retain their profile edits and tags, including when their Instagram username changes. Conflicting account links fail rather than transferring another member's identity.

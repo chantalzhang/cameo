@@ -1,6 +1,7 @@
 import { PlatformIcon } from '../components/PlatformIcon'
 import type { Platform } from '../data/types'
 import { useCameoStore } from '../state/useCameoStore'
+import LiveSettings from './LiveSettings'
 import './cameos.css'
 import './settings.css'
 
@@ -10,8 +11,11 @@ const platforms: { id: Platform; name: string }[] = [
 ]
 
 export default function Settings() {
+  const live = useCameoStore(state => state.session?.kind === 'live')
   const connectedPlatforms = useCameoStore((state) => state.connectedPlatforms)
   const setPlatformConnected = useCameoStore((state) => state.setPlatformConnected)
+
+  if (live) return <LiveSettings />
 
   return (
     <div className="cameos-screen">

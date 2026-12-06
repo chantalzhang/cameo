@@ -10,6 +10,8 @@ from psycopg.conninfo import make_conninfo
 
 from backend.app import app
 from backend.sessions import token_hash
+from scripts.import_instagram import import_posts
+from scripts.tag_creator import tag_creator
 
 
 ORIGIN = {"Origin": "https://testserver"}
@@ -98,6 +100,55 @@ class LikeDatabaseTests(MemberDatabaseCase):
         response = self.clients[0].post("/likes", headers={"Origin": "https://evil.example"},
                                        json={"target_member_id": str(self.ids[1])})
         self.assertEqual(response.status_code, 403)
+
+
+class AdaptiveFeedDatabaseTests(MemberDatabaseCase):
+    def test_member_like_promotes_related_creators_after_profile_matches(self):
+        for username, roles, styles, publish_day in (
+            ("fictional_0", ["model"], ["streetwear"], 6),
+            ("fictional_1", ["musician"], ["experimental"], 5),
+            ("popular", [], [], 4),
+            ("related", ["musician"], ["experimental"], 3),
+            ("designer", ["fashion_designer"], ["streetwear"], 2),
+        ):
+            import_posts(self.connection, [{
+                "id": username, "platform": "instagram", "url": f"https://www.instagram.com/reel/{username}/",
+                "published_at": f"2026-01-0{publish_day}T00:00:00Z",
+                "creator": {"username": username, "profile_url": f"https://www.instagram.com/{username}/"},
+            }])
+            tag_creator(self.connection, username, roles=roles, styles=styles)
+
+        client = self.clients[0]
+        before = client.get("/me/feed")
+        self.assertEqual(before.status_code, 200, before.text)
+        self.assertEqual(before.headers["cache-control"], "private, no-store")
+        self.assertEqual([row["id"] for row in before.json()], ["designer", "fictional_1", "popular", "related"])
+
+        like = self.like(0, 1)
+        self.assertEqual(like.status_code, 200, like.text)
+        response = client.get("/me/feed")
+        self.assertEqual(response.status_code, 200, response.text)
+        rows = response.json()
+        self.assertEqual([row["id"] for row in rows], ["designer", "related", "fictional_1", "popular"])
+        self.assertEqual([entry["slug"] for entry in rows[0]["recommendation"]["complementary_roles"]],
+                         ["fashion_designer"])
+        self.assertEqual([entry["slug"] for entry in rows[0]["recommendation"]["profile_styles"]], ["streetwear"])
+        self.assertEqual([entry["slug"] for entry in rows[1]["recommendation"]["liked_roles"]], ["musician"])
+        self.assertEqual([entry["slug"] for entry in rows[1]["recommendation"]["liked_styles"]], ["experimental"])
+        self.assertFalse(rows[1]["liked"])
+        self.assertTrue(rows[2]["liked"])
+        self.assertEqual(rows[2]["recommendation"]["liked_roles"], [])
+        self.assertEqual(rows[2]["recommendation"]["liked_styles"], [])
+
+        unseen = client.get("/me/feed", params=[("exclude", "designer"), ("exclude", "fictional_1"), ("limit", 1)])
+        self.assertEqual(unseen.status_code, 200, unseen.text)
+        self.assertEqual([row["id"] for row in unseen.json()], ["related"])
+        second_page = client.get("/me/feed?exclude=designer&exclude=fictional_1&limit=1&offset=1")
+        self.assertEqual([row["id"] for row in second_page.json()], ["popular"])
+        self.assertEqual(client.get("/me/feed?exclude=").status_code, 422)
+        public = client.get("/feed").json()
+        self.assertEqual([row["id"] for row in public], ["fictional_0", "fictional_1", "popular", "related", "designer"])
+        self.assertTrue(all("liked" not in row and "recommendation" not in row for row in public))
 
 
 if __name__ == "__main__":

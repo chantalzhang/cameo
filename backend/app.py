@@ -2,22 +2,29 @@ import os
 from typing import Annotated
 from urllib.parse import urlsplit
 
-from fastapi import Depends, FastAPI, HTTPException, Query
+from fastapi import Depends, FastAPI, HTTPException, Query, Response
 from fastapi.middleware.cors import CORSMiddleware
+from pydantic import StringConstraints
 import psycopg
 from psycopg.conninfo import conninfo_to_dict
 from psycopg.rows import dict_row
 
 from backend.auth import AuthUser, get_current_user, router as auth_router
+from backend.feed_ranking import MEMBER_FEED
 from backend.instagram import read_profile, router as instagram_router
-from backend.sessions import database
 from backend.matches import router as matches_router
+from backend.sessions import database
+from backend.trailers import worker_router as trailer_worker_router
+
+
+FeedPostId = Annotated[str, StringConstraints(min_length=1, max_length=128)]
 
 
 app = FastAPI(title="CAMEO")
 app.include_router(auth_router)
 app.include_router(instagram_router)
 app.include_router(matches_router)
+app.include_router(trailer_worker_router)
 if app_url := os.environ.get("CAMEO_APP_URL"):
     parsed = urlsplit(app_url)
     app.add_middleware(CORSMiddleware, allow_origins=[f"{parsed.scheme}://{parsed.netloc}"],
@@ -88,11 +95,16 @@ def load_feed(limit, offset, roles, styles, member_id=None):
 
 
 @app.get("/me/feed")
-def member_feed(user: Annotated[AuthUser, Depends(get_current_user)],
-                limit: int = Query(20, ge=1, le=100), offset: int = Query(0, ge=0)):
+def member_feed(user: Annotated[AuthUser, Depends(get_current_user)], response: Response,
+                limit: int = Query(20, ge=1, le=100), offset: int = Query(0, ge=0),
+                exclude: list[FeedPostId] = Query(default=[], max_length=100)):
     with database() as connection:
         profile = read_profile(connection, user.id)
-    return load_feed(limit, offset, profile["roles"], profile["styles"], user.id)
+        items = connection.execute(
+            MEMBER_FEED, (user.id, profile["roles"], profile["styles"], exclude, limit, offset),
+        ).fetchall()
+    response.headers["Cache-Control"] = "private, no-store"
+    return items
 
 
 @app.get("/catalog")

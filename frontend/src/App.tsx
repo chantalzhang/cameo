@@ -10,6 +10,7 @@ import Feed from './screens/Feed'
 import Login from './screens/Login'
 import Settings from './screens/Settings'
 import Trailer from './screens/Trailer'
+import { memberApi } from './services/memberApi'
 import { selectNextDemoUpdateAt, useCameoStore } from './state/useCameoStore'
 
 function SessionGate() {
@@ -23,9 +24,9 @@ function SessionGate() {
 
 let lastPreviewFooter = 'inline'
 
-function Tabs() {
+function Tabs({ publicFeed = false }: { publicFeed?: boolean }) {
   const location = useLocation()
-  const isFeed = location.pathname === '/feed'
+  const isFeed = publicFeed || location.pathname === '/feed'
   const [footer, setFooter] = useState(lastPreviewFooter)
 
   return (
@@ -48,15 +49,15 @@ function Tabs() {
         <Outlet />
       </div>
       <nav aria-label="Primary" className="cameo-nav absolute inset-x-0 bottom-0 z-20 grid grid-cols-3">
-        <NavLink viewTransition to={`/feed${footerPreviewSearch}`} className="cameo-nav__tab" end>
+        <NavLink viewTransition to={`${publicFeed ? '/discover' : '/feed'}${footerPreviewSearch}`} className="cameo-nav__tab" end>
           <span className="cameo-nav__icon" key={footer}><FeedTabIcon /></span>
           <span className="cameo-nav__label">Feed</span>
         </NavLink>
-        <NavLink viewTransition to={`/cameos${footerPreviewSearch}`} className="cameo-nav__tab" end>
+        <NavLink viewTransition to={`${publicFeed ? '/login' : '/cameos'}${footerPreviewSearch}`} className="cameo-nav__tab" end>
           <span className="cameo-nav__icon" key={footer}><MatchesTabIcon /></span>
           <span className="cameo-nav__label">Matches</span>
         </NavLink>
-        <NavLink viewTransition to={`/settings${footerPreviewSearch}`} className="cameo-nav__tab" end>
+        <NavLink viewTransition to={`${publicFeed ? '/login' : '/settings'}${footerPreviewSearch}`} className="cameo-nav__tab" end>
           <span className="cameo-nav__icon" key={footer}><SettingsIcon className="tab-settings-icon" size={20} strokeWidth={1.7} aria-hidden="true" /></span>
           <span className="cameo-nav__label">Settings</span>
         </NavLink>
@@ -66,6 +67,7 @@ function Tabs() {
 }
 
 function AppRoutes() {
+  const live = useCameoStore(state => state.session?.kind === 'live')
   const reconcile = useCameoStore(state => state.reconcileDemo)
   const nextUpdate = useCameoStore(selectNextDemoUpdateAt)
   const shell = useRef<HTMLDivElement>(null)
@@ -97,14 +99,14 @@ function AppRoutes() {
   }, [isConversation])
 
   useEffect(() => {
-    reconcile()
-  }, [reconcile])
+    if (!live) reconcile()
+  }, [live, reconcile])
 
   useEffect(() => {
-    if (nextUpdate === null) return
+    if (live || nextUpdate === null) return
     const timer = window.setTimeout(reconcile, Math.max(nextUpdate - Date.now(), 0) + 10)
     return () => window.clearTimeout(timer)
-  }, [nextUpdate, reconcile])
+  }, [live, nextUpdate, reconcile])
 
   return (
     <div ref={shell} className={`cameo-shell relative isolate mx-auto w-full overflow-hidden${signingIn ? " cameo-shell--signing-in" : ""}`}>
@@ -114,20 +116,46 @@ function AppRoutes() {
 }
 
 const navigation = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined
-if (navigation?.type === 'reload') {
+const reloadedDemo = navigation?.type === 'reload'
+  && useCameoStore.getState().session?.kind !== 'live'
+  && Boolean(useCameoStore.getState().session)
+
+if (reloadedDemo) {
   useCameoStore.setState({ session: null })
-  if (!/^\/login-preview\/?$/.test(window.location.pathname)) {
-    window.history.replaceState(window.history.state, '', `/${footerPreviewSearch}`)
+}
+
+const sessionReady = memberApi.currentMember(AbortSignal.timeout(5000))
+  .then((member) => {
+    if (member?.id) useCameoStore.getState().setLiveSession(member.id)
+    else if (useCameoStore.getState().session?.kind === 'live') useCameoStore.getState().clearLiveSession()
+  })
+  .catch(() => {
+    if (useCameoStore.getState().session?.kind === 'live') useCameoStore.getState().clearLiveSession()
+  })
+
+async function loginDestination() {
+  await sessionReady
+  return useCameoStore.getState().session ? redirect(`/feed${footerPreviewSearch}`) : null
+}
+
+async function requireSession() {
+  await sessionReady
+  if (reloadedDemo && !useCameoStore.getState().session) {
+    return redirect(`/login${footerPreviewSearch}`)
   }
+  return null
 }
 
 const router = createBrowserRouter(createRoutesFromElements(
   <Route element={<AppRoutes />}>
-    <Route index loader={() => redirect(`${useCameoStore.getState().session ? '/feed' : '/login'}${footerPreviewSearch}`)} />
+    <Route index loader={async () => (await loginDestination()) ?? redirect(`/login${footerPreviewSearch}`)} />
     <Route path="footer-preview" loader={() => redirect("/?footer=preview")} />
     <Route path="login-preview" element={<Login compareButtons />} />
-    <Route path="login" loader={() => useCameoStore.getState().session ? redirect(`/feed${footerPreviewSearch}`) : null} element={<Login />} />
-    <Route element={<SessionGate />}>
+    <Route path="login" loader={loginDestination} element={<Login />} />
+    <Route element={<Tabs publicFeed />}>
+      <Route path="discover" loader={async () => { await sessionReady; return null }} element={<Feed publicFeed />} />
+    </Route>
+    <Route loader={requireSession} element={<SessionGate />}>
       <Route element={<Tabs />}>
         <Route path="feed" element={<Feed />} />
         <Route path="cameos" element={<Cameos />} />

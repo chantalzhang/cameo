@@ -8,6 +8,7 @@ from backend.auth import AuthUser, get_current_user
 from backend.collaboration import generate_idea
 from backend.instagram import check_origin, read_profile
 from backend.sessions import database
+from backend.trailers import attach_trailers, enqueue_trailer
 
 
 router = APIRouter()
@@ -90,7 +91,9 @@ def like(request: Request, body: LikeInput, user: CurrentUser):
                 on conflict do nothing returning *
             """, pair).fetchone()
             created = match is not None
-            if match is None:
+            if created:
+                enqueue_trailer(connection, match["id"])
+            else:
                 match = connection.execute("""
                     select * from public.matches where member_a_id = %s and member_b_id = %s
                 """, pair).fetchone()
@@ -110,7 +113,7 @@ def list_matches(response: Response, user: CurrentUser, limit: int = Query(20, g
                  offset: int = Query(0, ge=0)):
     response.headers["Cache-Control"] = "no-store"
     with database() as connection:
-        return connection.execute("""
+        matches = connection.execute("""
             select m.*,
                 json_build_object('member_id', partner.id, 'username', c.username,
                                   'name', c.name, 'profile_url', c.profile_url) as partner,
@@ -123,6 +126,7 @@ def list_matches(response: Response, user: CurrentUser, limit: int = Query(20, g
             where %s in (m.member_a_id, m.member_b_id)
             order by m.created_at desc, m.id desc limit %s offset %s
         """, (user.id, user.id, limit, offset)).fetchall()
+        return attach_trailers(connection, matches)
 
 
 @router.get("/matches/{match_id}/messages")

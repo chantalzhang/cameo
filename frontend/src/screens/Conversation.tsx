@@ -8,6 +8,7 @@ import { feedVideos, getAcquaintance, getCreator } from '../data/mock'
 import type { Platform } from '../data/types'
 import { maxMessageLength, validateMessage } from '../services/messageRules'
 import { hasUnwatchedTrailer, useCameoStore } from '../state/useCameoStore'
+import LiveConversation from './LiveConversation'
 import './cameos.css'
 
 const platformNames: Record<Platform, string> = { tiktok: 'TikTok', instagram: 'Instagram' }
@@ -19,6 +20,11 @@ function messageDay(timestamp: string) {
 }
 
 export default function Conversation() {
+  const isLive = useCameoStore((state) => state.session?.kind === 'live')
+  return isLive ? <LiveConversation /> : <DemoConversation />
+}
+
+function DemoConversation() {
   const { cameoId } = useParams()
   const cameo = useCameoStore((state) => state.cameos.find((item) => item.id === cameoId))
   const sendMessage = useCameoStore((state) => state.sendMessage)

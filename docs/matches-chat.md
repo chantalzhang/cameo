@@ -22,6 +22,8 @@ When both members like each other, the response contains `matched: true` and a s
 
 `GET /matches?limit=20&offset=0` returns only the signed-in member's matches, newest first. Each item contains `id`, `member_a_id`, `member_b_id`, `created_at`, `partner` (member ID, username, name, profile URL), and a nullable `idea` message.
 
+The match response also carries a nullable `trailer` object. See [Match trailer handoff](match-trailers.md) for status and worker setup.
+
 ## Messages
 
 - `GET /matches/{match_id}/messages?after_id=0&limit=50` returns messages oldest first. Limits range from 1 to 100. Poll using the last received message ID as `after_id` for subsequent messages; no WebSocket connection is needed.

@@ -1,9 +1,9 @@
 import { Clapperboard, X } from 'lucide-react'
 import { animate, motion, useMotionValue, useReducedMotion } from 'motion/react'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Navigate, useLocation, useNavigate, useParams } from 'react-router-dom'
+import { Link, Navigate, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { getCreator } from '../data/mock'
-import { useCameoStore } from '../state/useCameoStore'
+import { useCameoStore, useLiveMatches } from '../state/useCameoStore'
 import './cameos.css'
 
 function formatTime(seconds: number) {
@@ -21,6 +21,12 @@ export default function Trailer() {
   const closing = useRef(false)
   const y = useMotionValue(0)
   const opacity = useMotionValue(1)
+  const live = useCameoStore((state) => state.session?.kind === 'live')
+  const match = useCameoStore((state) => state.liveMatches.find((item) => item.id === cameoId))
+  const matchesStatus = useCameoStore((state) => state.liveMatchesStatus)
+  const refreshMatches = useCameoStore((state) => state.loadLiveMatches)
+  const markLiveTrailerWatched = useCameoStore((state) => state.markLiveTrailerWatched)
+  useLiveMatches()
   const cameo = useCameoStore((state) => state.cameos.find((item) => item.id === cameoId))
   const markTrailerWatched = useCameoStore((state) => state.markTrailerWatched)
   const generateTrailer = useCameoStore((state) => state.generateTrailer)
@@ -63,7 +69,14 @@ export default function Trailer() {
 
   const trailer = cameo?.trailer
   const concept = trailer?.status === 'completed' ? trailer.result ?? cameo?.concept : cameo?.concept
-  const videoUrl = trailer?.status === 'completed' ? concept?.videoUrl : undefined
+  const liveTrailer = match?.trailer
+  const videoUrl = live
+    ? liveTrailer?.status === 'ready' ? liveTrailer.videoUrl : undefined
+    : trailer?.status === 'completed' ? concept?.videoUrl : undefined
+  const creatorId = live ? match?.partner.memberId : creator?.id
+  const handle = live ? match?.partner.handle : creator?.handle
+  const title = live ? 'CAMEO Remix' : concept?.title
+  const poster = live ? liveTrailer?.posterUrl : concept?.poster
 
   useEffect(() => {
     const player = video.current
@@ -81,9 +94,24 @@ export default function Trailer() {
     }
   }, [videoUrl])
 
-  if (!cameo || !creator || !concept || !trailer) return <Navigate to="/cameos" replace />
+  if (live && !match && matchesStatus !== 'ready') {
+    return (
+      <div className="conversation-screen">
+        <main className="conversation-introduction">
+          {matchesStatus === 'error' ? (
+            <>
+              <p role="alert">Could not load this trailer.</p>
+              <button type="button" className="cameos-pill" onClick={() => void refreshMatches()}>Try again</button>
+            </>
+          ) : <p role="status">Loading trailer…</p>}
+          <Link to="/cameos" className="cameos-pill">Back to Matches</Link>
+        </main>
+      </div>
+    )
+  }
+  if (live ? !match : !cameo || !creator || !concept || !trailer) return <Navigate to="/cameos" replace />
   const canPlay = Boolean(videoUrl)
-  const mediaDuration = duration || concept.durationSeconds
+  const mediaDuration = duration || (live ? 0 : concept?.durationSeconds ?? 0)
   const progress = mediaDuration > 0 ? Math.min((time / mediaDuration) * 100, 100) : 0
 
   function togglePlayback() {
@@ -137,25 +165,29 @@ export default function Trailer() {
       {canPlay ? (
         <video
           ref={video}
-          className="trailer-media" style={{ viewTransitionName: `cameo-creator-${creator.id}` }}
+          className="trailer-media" style={{ viewTransitionName: `cameo-creator-${creatorId}` }}
           src={videoUrl}
-          poster={concept.poster}
+          poster={poster}
           preload="metadata"
           playsInline
-          aria-label={concept.title}
+          aria-label={title}
           onLoadedMetadata={(event) => {
             const value = event.currentTarget.duration
             if (Number.isFinite(value)) setDuration(value)
           }}
           onTimeUpdate={(event) => setTime(event.currentTarget.currentTime)}
           onPlay={() => setPlaying(true)}
-          onPlaying={() => markTrailerWatched(cameo.id)}
+          onPlaying={() => {
+            if (!cameoId) return
+            if (live) markLiveTrailerWatched(cameoId)
+            else markTrailerWatched(cameoId)
+          }}
           onPause={() => setPlaying(false)}
           onEnded={() => setPlaying(false)}
           onError={() => setPlaybackError(true)}
         />
-      ) : (
-        <img className="trailer-media" style={{ viewTransitionName: `cameo-creator-${creator.id}` }} src={concept.poster} alt="" />
+      ) : poster && (
+        <img className="trailer-media" style={{ viewTransitionName: `cameo-creator-${creatorId}` }} src={poster} alt="" />
       )}
       <div className="trailer-gradient" aria-hidden="true" />
 
@@ -195,12 +227,14 @@ export default function Trailer() {
         )}
         <div className="trailer-heading">
           <h1 className="cameos-display">
-            <button type="button" aria-label={`View ${concept.title} storyboard and concept`} onClick={() => {
-              video.current?.pause()
-              details.current?.showModal()
-            }}>
-              {creator.handle} &amp; You
-            </button>
+            {live ? <>{handle} &amp; You</> : (
+              <button type="button" aria-label={`View ${title} storyboard and concept`} onClick={() => {
+                video.current?.pause()
+                details.current?.showModal()
+              }}>
+                {handle} &amp; You
+              </button>
+            )}
           </h1>
 
         </div>
@@ -208,7 +242,19 @@ export default function Trailer() {
 
       <footer className="trailer-footer">
         {playbackError && <p role="alert">The trailer could not play. Tap to try again.</p>}
-        {!canPlay && (
+        {live && !canPlay && (
+          <div className="trailer-status">
+            <h2>{title}</h2>
+            {liveTrailer?.status === 'processing' ? (
+              <p role="status">Making your trailer…</p>
+            ) : liveTrailer?.status === 'failed' ? (
+              <p role="status">Could not finish this trailer.</p>
+            ) : (
+              <p role="status">Your trailer isn’t available yet.</p>
+            )}
+          </div>
+        )}
+        {!live && !canPlay && trailer && cameo && concept && (
           <motion.div
             key={trailer.status}
             className="trailer-status"
@@ -234,7 +280,7 @@ export default function Trailer() {
         )}
       </footer>
 
-      <dialog ref={details} className="cameos-dialog trailer-details" aria-labelledby="trailer-details-title">
+      {!live && concept && <dialog ref={details} className="cameos-dialog trailer-details" aria-labelledby="trailer-details-title">
         <button type="button" className="cameos-circle cameos-dialog-close" aria-label="Close concept" onClick={() => details.current?.close()}>
           <X size={16} />
         </button>
@@ -250,7 +296,7 @@ export default function Trailer() {
             </figure>
           ))}
         </div>
-      </dialog>
+      </dialog>}
     </motion.div>
   )
 }
