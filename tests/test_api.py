@@ -83,7 +83,7 @@ class FeedDatabaseTests(unittest.TestCase):
         url = make_conninfo(os.environ["TEST_DATABASE_URL"], sslmode="disable")
         self.connection = psycopg.connect(url, autocommit=True)
         self.addCleanup(self.connection.close)
-        self.connection.execute("truncate public.posts, public.creators")
+        self.connection.execute("truncate public.posts, public.creators cascade")
         self.enterContext(patch.dict(os.environ, {"DATABASE_URL": url}))
         self.client = self.enterContext(TestClient(app))
 

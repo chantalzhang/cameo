@@ -44,7 +44,7 @@ class ImportDatabaseTests(unittest.TestCase):
         # Destructive tests: never point TEST_DATABASE_URL at a real project.
         self.connection = psycopg.connect(os.environ["TEST_DATABASE_URL"], autocommit=True)
         self.addCleanup(self.connection.close)
-        self.connection.execute("truncate public.posts, public.creators")
+        self.connection.execute("truncate public.posts, public.creators cascade")
 
     def test_repeated_imports_update_without_duplicates(self):
         import_posts(self.connection, [POST])
