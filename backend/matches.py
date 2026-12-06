@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from backend.auth import AuthUser, get_current_user
+from backend.collaboration import generate_idea
 from backend.instagram import check_origin, read_profile
 from backend.sessions import database
 
@@ -23,12 +24,41 @@ class MessageInput(BaseModel):
     body: str = Field(min_length=1, max_length=4000, pattern=r"\S")
 
 
-def require_match(connection, match_id, user_id):
+def require_match(connection, match_id, user_id, *, lock=False):
     query = "select * from public.matches where id = %s"
+    if lock:
+        query += " for no key update"
     match = connection.execute(query, (match_id,)).fetchone()
     if match is None or user_id not in (match["member_a_id"], match["member_b_id"]):
         raise HTTPException(404, "Match not found.")
     return match
+
+
+def read_idea(connection, match_id):
+    return connection.execute("""
+        select * from public.messages where match_id = %s and kind = 'collaboration_idea'
+    """, (match_id,)).fetchone()
+
+
+def ensure_idea(match_id, user_id):
+    with database() as connection:
+        # Serialize generation per match; the match itself is already committed.
+        match = require_match(connection, match_id, user_id, lock=True)
+        existing = read_idea(connection, match_id)
+        if existing:
+            return existing
+        profiles = connection.execute("""
+            select c.name, c.bio,
+                array(select role_slug from public.creator_roles where creator_id = c.id order by role_slug) as roles,
+                array(select style_slug from public.creator_styles where creator_id = c.id order by style_slug) as styles
+            from public.member_profiles m join public.creators c on c.id = m.creator_id
+            where m.id = any(%s) order by m.id
+        """, ([match["member_a_id"], match["member_b_id"]],)).fetchall()
+        idea = generate_idea(profiles)
+        return connection.execute("""
+            insert into public.messages (match_id, kind, body)
+            values (%s, 'collaboration_idea', %s) returning *
+        """, (match_id, idea)).fetchone()
 
 
 @router.post("/likes")
@@ -53,17 +83,26 @@ def like(request: Request, body: LikeInput, user: CurrentUser):
         reciprocal = connection.execute("""
             select 1 from public.member_likes where member_id = %s and target_member_id = %s
         """, (body.target_member_id, user.id)).fetchone()
-        match = None
+        match, created, idea = None, False, None
         if reciprocal:
             match = connection.execute("""
                 insert into public.matches (member_a_id, member_b_id) values (%s, %s)
                 on conflict do nothing returning *
             """, pair).fetchone()
+            created = match is not None
             if match is None:
                 match = connection.execute("""
                     select * from public.matches where member_a_id = %s and member_b_id = %s
                 """, pair).fetchone()
-    return {"matched": match is not None, "match_id": match["id"] if match else None}
+            idea = read_idea(connection, match["id"])
+    if created:
+        try:
+            idea = ensure_idea(match["id"], user.id)
+        except HTTPException:
+            # Provider outages must not undo mutual consent or prevent messaging.
+            idea = None
+    return {"matched": match is not None, "match_id": match["id"] if match else None,
+            "idea": idea, "idea_status": ("ready" if idea else "unavailable") if match else None}
 
 
 @router.get("/matches")
@@ -74,7 +113,9 @@ def list_matches(response: Response, user: CurrentUser, limit: int = Query(20, g
         return connection.execute("""
             select m.*,
                 json_build_object('member_id', partner.id, 'username', c.username,
-                                  'name', c.name, 'profile_url', c.profile_url) as partner
+                                  'name', c.name, 'profile_url', c.profile_url) as partner,
+                (select row_to_json(msg) from public.messages msg
+                 where msg.match_id = m.id and msg.kind = 'collaboration_idea') as idea
             from public.matches m
             join public.member_profiles partner on partner.id =
                 case when m.member_a_id = %s then m.member_b_id else m.member_a_id end
@@ -102,8 +143,12 @@ def send_message(match_id: UUID, request: Request, body: MessageInput, user: Cur
     with database() as connection:
         require_match(connection, match_id, user.id)
         return connection.execute("""
-            insert into public.messages (match_id, sender_member_id, body)
-            values (%s, %s, %s) returning *
+            insert into public.messages (match_id, sender_member_id, kind, body)
+            values (%s, %s, 'message', %s) returning *
         """, (match_id, user.id, body.body.strip())).fetchone()
 
 
+@router.post("/matches/{match_id}/idea")
+def collaboration_idea(match_id: UUID, request: Request, user: CurrentUser):
+    check_origin(request)
+    return ensure_idea(match_id, user.id)
