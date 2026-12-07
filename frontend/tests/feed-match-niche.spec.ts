@@ -50,7 +50,7 @@ for (const scenario of [
     await expect(badge).toHaveAccessibleName(`Suggested collaboration niche: ${scenario.expected}`)
     await expect(badge.locator('.feed-match-niche-value')).toHaveText(scenario.expected)
     const bounds = await badge.boundingBox()
-    const actions = await page.getByRole('button', { name: 'Watch on Instagram' }).boundingBox()
+    const actions = await page.getByRole('link', { name: 'Open @mikhai.demo on Instagram' }).boundingBox()
     expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(actions!.x)
     if (scenario.expected === coder.label) {
       await expect(badge).not.toContainText(musician.label)
