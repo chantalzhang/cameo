@@ -2,14 +2,15 @@ import { Heart, Play, Volume2, VolumeX, X } from 'lucide-react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { KeyboardEvent, MouseEvent } from 'react'
-import { Link } from 'react-router-dom'
 import TikTokPlayer from '../components/TikTokPlayer'
 import FeedTutorial, { completeFeedTutorial, shouldShowFeedTutorial } from '../components/FeedTutorial'
+import MatchRevealOverlay from '../components/MatchRevealOverlay'
 import { PlatformIcon } from '../components/PlatformIcon'
 import { feedVideos, getAcquaintance, getCreator } from '../data/mock'
 import type { FeedVideo, PublicProfilePreview } from '../data/types'
 import { feedPageSize, loadLiveFeed } from '../services/feedApi'
 import type { LiveReelEntry } from '../services/feedApi'
+import { memberApi } from '../services/memberApi'
 import { selectPublicPreview, useCameoStore } from '../state/useCameoStore'
 import './feed.css'
 
@@ -164,10 +165,10 @@ function Reel({ reel, creator, matchNiche, active, nearby, warming, muted, setMu
       {unavailable && <p className="feed-unavailable" role="status">Video unavailable</p>}
 
       {!reel.videoUrl && (
-        active && !suspended && reel.embedUrl ? (
+        (active || nearby) && !suspended && reel.embedUrl ? (
           <div className="feed-live-frame" data-platform={reel.platform}>
             {reel.platform === 'tiktok' ? (
-              <TikTokPlayer src={reel.embedUrl} title={`TikTok video by ${creator.handle}`} warming={warming} />
+              <TikTokPlayer src={reel.embedUrl} title={`TikTok video by ${creator.handle}`} warming={warming || !active} />
             ) : (
               <iframe
                 className="feed-live-player"
@@ -228,17 +229,28 @@ function Reel({ reel, creator, matchNiche, active, nearby, warming, muted, setMu
           </button>
           {matchNiche && (
             <span className="feed-match-niche" aria-label={`Suggested collaboration niche: ${matchNiche}`} title={matchNiche}>
-              <span className="feed-match-niche-label">Collab fit</span>
-              <span aria-hidden="true">·</span>
               <span className="feed-match-niche-value">{matchNiche}</span>
             </span>
           )}
         </div>
 
         <div className="flex shrink-0 items-center gap-2">
-          {(reel.sourceUrl || reel.videoUrl) && <button className="feed-source" type="button" aria-label={`Watch on ${sourceLabel}`} onClick={() => onDetails('source')}>
-            <PlatformIcon platform={reel.platform} size={20} />
-          </button>}
+          {(creator.profileUrl || reel.sourceUrl || reel.videoUrl) && (
+            <a
+              className="feed-source"
+              href={
+                creator.profileUrl ||
+                (reel.platform === 'tiktok'
+                  ? `https://www.tiktok.com/@${creator.handle.replace(/^@/, '')}`
+                  : `https://www.instagram.com/${creator.handle.replace(/^@/, '')}/`)
+              }
+              target="_blank"
+              rel="noreferrer"
+              aria-label={`Open ${creator.handle} on ${sourceLabel}`}
+            >
+              <PlatformIcon platform={reel.platform} size={20} />
+            </a>
+          )}
           {likeEnabled && <motion.button
             className="feed-like"
             type="button"
@@ -346,7 +358,7 @@ export function Feed({ publicFeed = false }: { publicFeed?: boolean }) {
 }
 
 function FeedContent({ mode, preview, feedKey }: { mode: FeedMode; preview?: PublicProfilePreview; feedKey: string }) {
-  const [showTutorial, setShowTutorial] = useState(shouldShowFeedTutorial)
+  const [showTutorial, setShowTutorial] = useState(() => shouldShowFeedTutorial(feedKey))
   const [snapshot] = useState(() => {
     const recent = feedSnapshots.get(feedKey)
     return recent && Date.now() - recent.fetchedAt < 120_000 ? recent : undefined
@@ -357,6 +369,18 @@ function FeedContent({ mode, preview, feedKey }: { mode: FeedMode; preview?: Pub
   const [suspended, setSuspended] = useState(document.hidden)
   const [details, setDetails] = useState<(ReelEntry & { view: 'creator' | 'source' }) | null>(null)
   const [matchedCreator, setMatchedCreator] = useState<ReelEntry['creator'] | null>(null)
+  const [selfProfile, setSelfProfile] = useState<{ handle?: string; avatar?: string } | null>(null)
+  useEffect(() => {
+    if (mode !== 'member') return
+    const controller = new AbortController()
+    void memberApi.profile(controller.signal)
+      .then((profile) => {
+        if (controller.signal.aborted) return
+        setSelfProfile({ handle: `@${profile.username}`, avatar: profile.avatar_url || undefined })
+      })
+      .catch(() => {})
+    return () => controller.abort()
+  }, [mode])
   const [page, setPage] = useState(snapshot?.page ?? initialPage)
   const [loading, setLoading] = useState(false)
   const [likeNotice, setLikeNotice] = useState('')
@@ -365,6 +389,9 @@ function FeedContent({ mode, preview, feedKey }: { mode: FeedMode; preview?: Pub
   const pageRequest = useRef<AbortController | null>(null)
   const likeInFlight = useRef(false)
   const mounted = useRef(false)
+  const pullStartY = useRef<number | null>(null)
+  const pullTriggered = useRef(false)
+  const lastTopRefresh = useRef(0)
   const entries: ReelEntry[] = mode === 'demo' ? demoEntries : page.entries
   const muted = useCameoStore((state) => state.muted)
   const setMuted = useCameoStore((state) => state.setMuted)
@@ -386,7 +413,7 @@ function FeedContent({ mode, preview, feedKey }: { mode: FeedMode; preview?: Pub
       if (request.signal.aborted) return
       fetchedAt.current = Date.now()
       setPage((current) => {
-        const kept = refresh ? current.entries.slice(0, newestSeen.current + 1) : current.entries
+        const kept = refresh ? (excluded.length ? current.entries.slice(0, newestSeen.current + 1) : []) : current.entries
         return {
           entries: mergeFeedEntries(kept, result.entries),
           offset: offset + result.received,
@@ -406,6 +433,24 @@ function FeedContent({ mode, preview, feedKey }: { mode: FeedMode; preview?: Pub
       }
     }
   }, [mode, preview])
+
+  const refreshFromTop = useCallback(() => {
+    if (mode === 'demo') return
+    const now = Date.now()
+    if (now - lastTopRefresh.current < 1200) return
+    lastTopRefresh.current = now
+    newestSeen.current = 0
+    setActiveIndex(0)
+    scrollerRef.current?.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior })
+    setPage(initialPage)
+    void fetchPage(0, [], true)
+  }, [fetchPage, mode])
+
+  useEffect(() => {
+    const onRefreshEvent = () => refreshFromTop()
+    window.addEventListener('cameo:refresh-feed', onRefreshEvent)
+    return () => window.removeEventListener('cameo:refresh-feed', onRefreshEvent)
+  }, [refreshFromTop])
 
   useLayoutEffect(() => {
     if (snapshot) scrollerRef.current?.children[snapshot.activeIndex]?.scrollIntoView({ block: 'start', behavior: 'instant' })
@@ -479,11 +524,6 @@ function FeedContent({ mode, preview, feedKey }: { mode: FeedMode; preview?: Pub
     return () => document.removeEventListener('visibilitychange', onVisibilityChange)
   }, [])
 
-  useEffect(() => {
-    if (!matchedCreator) return
-    const timer = window.setTimeout(() => setMatchedCreator(null), 4500)
-    return () => window.clearTimeout(timer)
-  }, [matchedCreator])
 
   async function handleLike(entry: ReelEntry) {
     if (mode === 'preview') {
@@ -554,14 +594,46 @@ function FeedContent({ mode, preview, feedKey }: { mode: FeedMode; preview?: Pub
         )}
       </header>
 
-      <div className="feed-scroller" ref={scrollerRef} tabIndex={0} aria-label="Creator reels" onKeyDown={scrollFromKeyboard}>
+      <div
+        className="feed-scroller"
+        ref={scrollerRef}
+        tabIndex={0}
+        aria-label="Creator reels"
+        onKeyDown={scrollFromKeyboard}
+        onTouchStart={(event) => {
+          const scroller = scrollerRef.current
+          if (scroller && scroller.scrollTop <= 2 && event.touches.length === 1) {
+            pullStartY.current = event.touches[0].clientY
+            pullTriggered.current = false
+          } else {
+            pullStartY.current = null
+          }
+        }}
+        onTouchMove={(event) => {
+          if (pullStartY.current === null || pullTriggered.current || event.touches.length !== 1) return
+          const delta = event.touches[0].clientY - pullStartY.current
+          if (delta >= 64 && (scrollerRef.current?.scrollTop ?? 0) <= 2) {
+            pullTriggered.current = true
+            refreshFromTop()
+          }
+        }}
+        onTouchEnd={() => {
+          pullStartY.current = null
+          pullTriggered.current = false
+        }}
+        onWheel={(event) => {
+          if ((scrollerRef.current?.scrollTop ?? 0) <= 2 && event.deltaY < -45) {
+            refreshFromTop()
+          }
+        }}
+      >
         {entries.map((entry, index) => (
           <Reel
             key={entry.reel.id}
             {...entry}
             active={index === activeIndex}
             nearby={Math.abs(index - activeIndex) <= 1 || (showTutorial && index < 3)}
-            warming={showTutorial && index < 3}
+            warming={false}
             muted={muted}
             setMuted={setMuted}
             suspended={suspended || !!details}
@@ -575,9 +647,14 @@ function FeedContent({ mode, preview, feedKey }: { mode: FeedMode; preview?: Pub
         ))}
       </div>
 
-      {mode !== 'demo' && (!entries.length || page.notice || likeNotice) && (
+      {mode !== 'demo' && !entries.length && loading && !page.notice && !likeNotice && (
+        <div className="feed-loader" role="status" aria-label="Loading feed">
+          <span className="feed-loader-mark">cameo.</span>
+        </div>
+      )}
+      {mode !== 'demo' && ((entries.length && (page.notice || likeNotice)) || (!entries.length && (!loading || page.notice || likeNotice))) && (
         <div className={entries.length ? 'feed-match-notice' : 'feed-live-preview'} role="status">
-          <p>{likeNotice || page.notice || (loading ? 'Loading feed…' : 'No posts to show yet.')}</p>
+          <p>{likeNotice || page.notice || 'No posts to show yet.'}</p>
           {page.notice && (
             <button className="feed-live-action" type="button" onClick={() => void fetchPage(page.offset, page.excluded)}>
               Retry
@@ -587,21 +664,19 @@ function FeedContent({ mode, preview, feedKey }: { mode: FeedMode; preview?: Pub
       )}
       <AnimatePresence>
         {matchedCreator && (
-          <motion.div
-            className="feed-match-notice"
-            role="status"
-            initial={{ opacity: 0, y: reduceMotion ? 0 : 10 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.2 }}
-          >
-            You and {matchedCreator.handle} made a Cameo. <Link viewTransition to="/cameos">View matches</Link>
-          </motion.div>
+          <MatchRevealOverlay
+            partnerHandle={matchedCreator.handle}
+            partnerName={matchedCreator.name}
+            partnerAvatar={matchedCreator.avatar}
+            selfHandle={selfProfile?.handle}
+            selfAvatar={selfProfile?.avatar}
+            onDismiss={() => setMatchedCreator(null)}
+          />
         )}
       </AnimatePresence>
       {showTutorial && (
         <FeedTutorial canLike={mode === 'member' || mode === 'demo'} onDone={() => {
-          completeFeedTutorial()
+          completeFeedTutorial(feedKey)
           setShowTutorial(false)
           requestAnimationFrame(() => scrollerRef.current?.focus({ preventScroll: true }))
         }} />

@@ -105,7 +105,7 @@ function DemoConversation() {
             </Link>
             <div className="cameos-person-text">
               <h1 className="cameos-display cameos-handle">{creator.handle}</h1>
-              <span className="conversation-via">via {mutual.handle}</span>
+              <span className="conversation-via">you both know {mutual.handle}</span>
             </div>
           </div>
         </div>
@@ -163,6 +163,8 @@ function DemoConversation() {
             {error && <p className="conversation-error" id="conversation-error" role="alert">{error}</p>}
             <form className="conversation-form" onSubmit={submit}>
               <input
+                type="text"
+                enterKeyHint="send"
                 aria-label={groupLabel}
                 aria-describedby={error ? 'conversation-error' : undefined}
                 value={draft}
@@ -170,6 +172,12 @@ function DemoConversation() {
                 onChange={(event) => {
                   setDraft(event.target.value)
                   if (error) setError('')
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+                    event.preventDefault()
+                    event.currentTarget.form?.requestSubmit()
+                  }
                 }}
                 placeholder={`Message ${creator.handle}…`}
                 autoComplete="off"

@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { clearTutorialSelfCache } from '../components/FeedTutorial'
 import { PlatformIcon } from '../components/PlatformIcon'
+import './feed.css'
 import type { Platform } from '../data/types'
 import { memberApi, type MemberCatalog, type MemberProfile, type ProfileUpdate } from '../services/memberApi'
 import { useCameoStore } from '../state/useCameoStore'
@@ -15,12 +17,15 @@ function createDraft(profile: MemberProfile): ProfileUpdate {
   }
 }
 
+let cachedProfile: MemberProfile | null = null
+let cachedCatalog: MemberCatalog | null = null
+
 export default function LiveSettings() {
   const navigate = useNavigate()
   const clearLiveSession = useCameoStore(state => state.clearLiveSession)
-  const [profile, setProfile] = useState<MemberProfile | null>(null)
-  const [catalog, setCatalog] = useState<MemberCatalog | null>(null)
-  const [draft, setDraft] = useState<ProfileUpdate | null>(null)
+  const [profile, setProfile] = useState<MemberProfile | null>(() => cachedProfile)
+  const [catalog, setCatalog] = useState<MemberCatalog | null>(() => cachedCatalog)
+  const [draft, setDraft] = useState<ProfileUpdate | null>(() => (cachedProfile ? createDraft(cachedProfile) : null))
   const [editingNiches, setEditingNiches] = useState(false)
   const [notice, setNotice] = useState('')
   const [pending, setPending] = useState(false)
@@ -30,6 +35,7 @@ export default function LiveSettings() {
     void memberApi.profile(controller.signal)
       .then((saved) => {
         if (controller.signal.aborted) return
+        cachedProfile = saved
         setProfile(saved)
         setDraft(createDraft(saved))
       })
@@ -38,7 +44,8 @@ export default function LiveSettings() {
       })
     void memberApi.catalog(controller.signal)
       .then((options) => {
-        if (!controller.signal.aborted) setCatalog(options)
+        if (!controller.signal.aborted) cachedCatalog = options
+        setCatalog(options)
       })
       .catch(() => {
         if (!controller.signal.aborted) setNotice('Could not load the niche catalog.')
@@ -53,6 +60,7 @@ export default function LiveSettings() {
     setNotice('')
     try {
       const saved = await memberApi.updateProfile(draft)
+      cachedProfile = saved
       setProfile(saved)
       setDraft(createDraft(saved))
       setEditingNiches(false)
@@ -64,27 +72,14 @@ export default function LiveSettings() {
     }
   }
 
-  async function autoDetect() {
-    if (pending) return
-    setPending(true)
-    setNotice('Selecting your niches from your posts...')
-    try {
-      const saved = await memberApi.autoTagProfile()
-      setProfile(saved)
-      setDraft(createDraft(saved))
-      setNotice('Updated your niches from your posts.')
-    } catch {
-      setNotice('Could not refresh niches right now. You can edit them below.')
-    } finally {
-      setPending(false)
-    }
-  }
 
   async function signOut() {
     setPending(true)
     setNotice('')
     try {
       await memberApi.logout()
+      cachedProfile = null
+      clearTutorialSelfCache()
       clearLiveSession()
       await navigate('/login', { replace: true })
     } catch {
@@ -104,9 +99,7 @@ export default function LiveSettings() {
     })
   }
 
-  const connected: Platform[] = profile?.connected_platforms?.length
-    ? profile.connected_platforms
-    : ['instagram']
+  const connected: Platform[] = profile?.connected_platforms ?? []
 
   const allNicheOptions = catalog
     ? [
@@ -126,6 +119,13 @@ export default function LiveSettings() {
         <h1>Settings</h1>
         <section aria-labelledby="platform-settings-title">
           <h2 id="platform-settings-title" className="settings-section-title">Connected platforms</h2>
+          {!profile && !notice ? (
+            <div className="flex items-center gap-3 py-2 animate-pulse" role="status" aria-label="Loading account">
+              <span className="h-5 w-5 rounded-full bg-white/15" />
+              <span className="h-4 w-28 rounded bg-white/15" />
+              <span className="h-4 w-16 rounded bg-white/10" />
+            </div>
+          ) : (
           <div className="grid gap-3">
             <div className="settings-platform">
               <span className="inline-flex items-center gap-1.5">
@@ -155,21 +155,24 @@ export default function LiveSettings() {
               </div>
             )}
           </div>
+          )}
         </section>
+        {!(draft && catalog) && !notice && (
+          <section className="grid gap-3 py-6" aria-label="Loading niches" role="status">
+            <h2 className="settings-section-title">Your niches</h2>
+            <div className="flex flex-wrap gap-2 animate-pulse">
+              <span className="h-8 w-28 rounded border border-white/15 bg-white/10" />
+              <span className="h-8 w-36 rounded border border-white/15 bg-white/10" />
+              <span className="h-8 w-24 rounded border border-white/15 bg-white/10" />
+            </div>
+          </section>
+        )}
         {draft && catalog && (
           <form className="grid gap-4 py-6" onSubmit={(event) => void save(event)}>
             <section className="grid gap-2.5" aria-labelledby="niches-heading">
               <div className="flex items-center justify-between gap-2">
                 <h2 id="niches-heading" className="settings-section-title">Your niches</h2>
                 <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    className="rounded border border-white/25 px-2.5 py-1 text-xs"
-                    disabled={pending}
-                    onClick={() => void autoDetect()}
-                  >
-                    Refresh from posts
-                  </button>
                   <button
                     type="button"
                     className="rounded border border-white/25 px-2.5 py-1 text-xs"
@@ -187,7 +190,7 @@ export default function LiveSettings() {
                 <div className="flex flex-wrap gap-2">
                   {selectedNiches.length === 0 ? (
                     <p className="text-sm text-white/50">
-                      No niches selected yet — tap &ldquo;Refresh from posts&rdquo; or &ldquo;Edit&rdquo;.
+                      No niches selected yet — tap &ldquo;Edit&rdquo;.
                     </p>
                   ) : (
                     selectedNiches.map((opt) => (

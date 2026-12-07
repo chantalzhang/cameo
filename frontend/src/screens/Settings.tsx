@@ -26,7 +26,7 @@ export default function Settings() {
         <p className="mt-4 whitespace-pre-wrap">{preview.bio}</p>
         <h2 className="settings-section-title">Demo profile</h2>
         <p>{[...preview.roles, ...preview.styles].map(tag => tag.replaceAll('_', ' ')).join(' · ') || 'No creative tags inferred. Showing a general feed.'}</p>
-        <p className="mt-4 text-sm">This public snapshot is not connected to a real CAMEO account. Matches, messages and trailers are local demo examples.</p>
+        <p className="mt-4 text-sm">This public snapshot is not connected to a real CAMEO account.</p>
         <a className="mt-4 inline-block underline" href={preview.profile_url} target="_blank" rel="noreferrer">View public profile</a>
       </main>
     </div>

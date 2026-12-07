@@ -127,9 +127,10 @@ def list_matches(response: Response, user: CurrentUser, limit: int = Query(20, g
     with database() as connection:
         matches = connection.execute("""
             select m.*,
+                'adult_pair'::text as conversation_mode,
                 json_build_object('member_id', partner.id, 'username', c.username,
                                   'name', c.name, 'profile_url', c.profile_url,
-                                  'avatar_url', to_jsonb(partner)->>'avatar_url') as partner,
+                                  'avatar_url', to_jsonb(partner)->>'avatar_url', 'platforms', coalesce(nullif(array_remove(array[case when partner.tiktok_open_id is not null then 'tiktok' end, case when partner.instagram_user_id is not null then 'instagram' end], null), '{}'::text[]), case when c.profile_url ilike '%tiktok.com%' then array['tiktok'] when c.profile_url ilike '%instagram.com%' then array['instagram'] else '{}'::text[] end)) as partner,
                 coalesce(
                     (
                         select json_build_object('member_id', mut.id, 'username', mc.username, 'name', mc.name)
@@ -160,7 +161,16 @@ def list_matches(response: Response, user: CurrentUser, limit: int = Query(20, g
                     )
                 ) as mutual,
                 (select row_to_json(msg) from public.messages msg
-                 where msg.match_id = m.id and msg.kind = 'collaboration_idea') as idea
+                 where false) as idea,
+                (
+                    select row_to_json(msg) from (
+                        select id, sender_member_id, kind, body, created_at
+                        from public.messages
+                        where match_id = m.id and kind <> 'collaboration_idea'
+                        order by id desc
+                        limit 1
+                    ) msg
+                ) as latest_message
             from public.matches m
             join public.member_profiles partner on partner.id =
                 case when m.member_a_id = %s then m.member_b_id else m.member_a_id end
@@ -179,7 +189,7 @@ def messages(match_id: UUID, response: Response, user: CurrentUser, after_id: in
     with database() as connection:
         require_match(connection, match_id, user.id)
         return connection.execute("""
-            select * from public.messages where match_id = %s and id > %s
+            select * from public.messages where match_id = %s and id > %s and kind <> 'collaboration_idea'
             order by id limit %s
         """, (match_id, after_id, limit)).fetchall()
 

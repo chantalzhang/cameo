@@ -50,7 +50,9 @@ def attach_remix_trailers(connection, matches: list[dict]) -> list[dict]:
     match_ids = [m["id"] for m in matches]
     rows = connection.execute(
         """
-        select match_id, status, (output is not null and octet_length(output) > 0) as has_output
+        select match_id, status,
+               (output is not null and octet_length(output) > 0) as has_output,
+               (finished_at is null or finished_at <= now()) as is_released
         from public.remix_jobs
         where match_id = any(%s)
         """,
@@ -66,13 +68,13 @@ def attach_remix_trailers(connection, matches: list[dict]) -> list[dict]:
         if job is None:
             if existing is None:
                 match["trailer"] = None
-        elif job["status"] == "ready" and job["has_output"]:
+        elif job["status"] == "ready" and job["has_output"] and job["is_released"]:
             match["trailer"] = {
                 "status": "ready",
                 "video_url": f"/fastapi/matches/{match['id']}/remix/video",
                 "poster_url": None,
             }
-        elif job["status"] in ("queued", "running"):
+        elif job["status"] in ("queued", "running") or (job["status"] == "ready" and not job["is_released"]):
             match["trailer"] = {"status": "processing"}
         else:
             match["trailer"] = {"status": "failed"}
@@ -123,7 +125,8 @@ def remix_status(match_id: UUID, response: Response, user: CurrentUser):
         job = connection.execute(
             """
             select status, error, timeline,
-                   (output is not null and octet_length(output) > 0) as has_output
+                   (output is not null and octet_length(output) > 0) as has_output,
+                   (finished_at is null or finished_at <= now()) as is_released
             from public.remix_jobs
             where match_id = %s
             """,
@@ -133,19 +136,20 @@ def remix_status(match_id: UUID, response: Response, user: CurrentUser):
             enqueue_remix(connection, match_id)
             return {
                 "match_id": str(match_id),
-                "status": "queued",
+                "status": "running",
                 "error": None,
                 "video_url": None,
                 "timeline": None,
             }
 
-    ready = job["status"] == "ready" and job["has_output"]
+    ready = job["status"] == "ready" and job["has_output"] and job["is_released"]
+    effective_status = "running" if (job["status"] == "ready" and not job["is_released"]) else job["status"]
     return {
         "match_id": str(match_id),
-        "status": job["status"],
+        "status": effective_status,
         "error": job["error"],
         "video_url": f"/fastapi/matches/{match_id}/remix/video" if ready else None,
-        "timeline": job["timeline"],
+        "timeline": job["timeline"] if ready else None,
     }
 
 
@@ -161,14 +165,15 @@ def remix_video(match_id: UUID, request: Request, user: CurrentUser):
 
         meta = connection.execute(
             """
-            select status, coalesce(octet_length(output), 0) as total_size
+            select status, coalesce(octet_length(output), 0) as total_size,
+                   (finished_at is null or finished_at <= now()) as is_released
             from public.remix_jobs
             where match_id = %s
             """,
             (match_id,),
         ).fetchone()
 
-        if meta is None or meta["status"] != "ready" or meta["total_size"] <= 0:
+        if meta is None or meta["status"] != "ready" or meta["total_size"] <= 0 or not meta["is_released"]:
             raise HTTPException(404, "Remix is not ready.")
 
         total = int(meta["total_size"])
@@ -197,6 +202,8 @@ def remix_video(match_id: UUID, request: Request, user: CurrentUser):
                 "select substring(output from %s for %s) as chunk from public.remix_jobs where match_id = %s",
                 (start + 1, length, match_id),
             ).fetchone()
+            if not slice_row or slice_row["chunk"] is None:
+                raise HTTPException(404, "Remix is not ready.")
             chunk = bytes(slice_row["chunk"])
             return Response(
                 content=chunk,

@@ -72,7 +72,7 @@ MEMBER_FEED = """
     ),
     tag_signals as (
         select tags.creator_id, tags.kind, tags.slug, tags.label,
-            case when tags.kind = 'role' then complementary.slug is not null
+            case when tags.kind = 'role' then complementary.slug is not null or tags.slug = any(prefs.roles)
                  else tags.slug = any(prefs.styles) end as profile_match,
             coalesce(affinity.support, 0) > (liked.creator_id is not null)::int as likes_match,
             case
@@ -150,7 +150,7 @@ MEMBER_FEED = """
         left join incoming_likes incoming on incoming.creator_id = p.creator_id
         left join reverse_complementary_creators rev_comp on rev_comp.creator_id = p.creator_id
         cross join preferences prefs
-        where candidate.id is distinct from prefs.member_id
+        where (prefs.member_id is null or candidate.id is distinct from prefs.member_id)
           and p.id <> all(%s::text[])
     )
     select rp.id, rp.platform, rp.url, rp.caption,
@@ -165,7 +165,7 @@ MEMBER_FEED = """
            json_build_object(
                'username', c.username, 'name', c.name, 'profile_url', c.profile_url,
                'bio', c.bio, 'website', c.website, 'category', c.category,
-               'member_id', rp.candidate_member_id
+               'member_id', rp.candidate_member_id, 'avatar_url', coalesce(to_jsonb(c)->>'avatar_url', (select to_jsonb(mp)->>'avatar_url' from public.member_profiles mp where mp.id = rp.candidate_member_id))
            ) as creator,
            coalesce(
                (
@@ -407,10 +407,14 @@ def rank_member_feed(connection, user_id, profile: dict, exclude: list[str], lim
         (user_identity_vec, 0.25),
     ])
 
+    user_roles = set(profile.get("roles") or [])
+
     # Score every candidate in the pool using our 5-component reciprocal model
     scored = []
     for row in pool:
         creator_obj = row["creator"]
+        cand_roles = set(row.get("all_roles") or [])
+        same_role = bool(user_roles and (user_roles & cand_roles))
         cand_text = " ".join(
             [
                 creator_obj.get("bio") or "",
@@ -430,9 +434,9 @@ def rank_member_feed(connection, user_id, profile: dict, exclude: list[str], lim
         tag_aff = min(1.0, float(row["affinity"]) / 4.0) if row["affinity"] else 0.0
         learned_pref = (0.65 * pref_sim + 0.35 * tag_aff) if pref_sim is not None else tag_aff
 
-        # 2. Reciprocal complementarity (25%)
-        dir_ab = 1.0 if row["complementary"] else 0.25
-        dir_ba = 1.0 if row["reverse_complementary"] else 0.25
+        # 2. Similar + reciprocal complementarity (25%)
+        dir_ab = 1.0 if (row["complementary"] or same_role) else 0.25
+        dir_ba = 1.0 if (row["reverse_complementary"] or same_role) else 0.25
         complementarity = (dir_ab + dir_ba) / 2.0
 
         # 3. Geometric-mean reciprocal affinity (20%)
@@ -451,6 +455,7 @@ def rank_member_feed(connection, user_id, profile: dict, exclude: list[str], lim
             viewer_lat, viewer_lon, row.get("candidate_lat"), row.get("candidate_lon")
         )
         recip_boost = 0.95 if row["reciprocal_boost"] else 0.0
+        similar_boost = 0.10 if same_role else 0.0
 
         base_score = (
             0.30 * learned_pref
@@ -459,7 +464,7 @@ def rank_member_feed(connection, user_id, profile: dict, exclude: list[str], lim
             + 0.15 * artistic_compat
             + 0.10 * readiness
         )
-        total_score = base_score + prox_boost + recip_boost
+        total_score = base_score + prox_boost + recip_boost + similar_boost
 
         scored.append(
             {

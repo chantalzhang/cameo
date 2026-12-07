@@ -10,6 +10,7 @@ from psycopg.conninfo import conninfo_to_dict
 from psycopg.rows import dict_row
 
 from backend.auth import AuthUser, get_current_user, router as auth_router
+from backend.email_auth import router as email_auth_router
 from backend.feed_ranking import MEMBER_FEED, rank_member_feed
 from backend.instagram import read_profile, router as instagram_router
 from backend.matches import router as matches_router
@@ -25,6 +26,7 @@ FeedPostId = Annotated[str, StringConstraints(min_length=1, max_length=128)]
 
 app = FastAPI(title="CAMEO")
 app.include_router(auth_router)
+app.include_router(email_auth_router)
 app.include_router(instagram_router)
 app.include_router(tiktok_router)
 app.include_router(matches_router)
@@ -123,7 +125,7 @@ def load_feed(limit, offset, roles, styles, member_id=None, inline_only=False):
                        json_build_object(
                            'username', c.username, 'name', c.name, 'profile_url', c.profile_url,
                            'bio', c.bio, 'website', c.website, 'category', c.category,
-                           'member_id', (select id from public.member_profiles where creator_id = c.id)
+                           'member_id', (select id from public.member_profiles where creator_id = c.id limit 1)
                        ) as creator
                 from interleaved i
                 join public.creators c on c.id = i.creator_id

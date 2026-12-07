@@ -1,3 +1,4 @@
+import { hasAnyMatchBadge, subscribeMatchReadState } from './state/matchReadState'
 import { Settings as SettingsIcon } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { footerOptions, footerPreviewSearch } from './components/footerPreview'
@@ -27,6 +28,11 @@ let lastPreviewFooter = 'inline'
 function Tabs({ publicFeed = false }: { publicFeed?: boolean }) {
   const location = useLocation()
   const isFeed = publicFeed || location.pathname === '/feed'
+  const liveMatches = useCameoStore((state) => state.liveMatches)
+  const selfMemberId = useCameoStore((state) => (state.session?.kind === 'live' ? state.session.memberId : undefined))
+  const [, setBadgeTick] = useState(0)
+  useEffect(() => subscribeMatchReadState(() => setBadgeTick((t) => t + 1)), [])
+  const hasUnread = !publicFeed && Boolean(selfMemberId) && hasAnyMatchBadge(liveMatches, selfMemberId)
   const [footer, setFooter] = useState(lastPreviewFooter)
 
   return (
@@ -49,12 +55,19 @@ function Tabs({ publicFeed = false }: { publicFeed?: boolean }) {
         <Outlet />
       </div>
       <nav aria-label="Primary" className="cameo-nav absolute inset-x-0 bottom-0 z-20 grid grid-cols-3">
-        <NavLink to={`${publicFeed ? '/discover' : '/feed'}${footerPreviewSearch}`} className="cameo-nav__tab" end>
+        <NavLink
+          to={`${publicFeed ? '/discover' : '/feed'}${footerPreviewSearch}`}
+          className="cameo-nav__tab"
+          end
+          onClick={() => {
+            if (isFeed) window.dispatchEvent(new CustomEvent('cameo:refresh-feed'))
+          }}
+        >
           <span className="cameo-nav__icon" key={footer}><FeedTabIcon /></span>
           <span className="cameo-nav__label">Feed</span>
         </NavLink>
         <NavLink to={`${publicFeed ? '/login' : '/cameos'}${footerPreviewSearch}`} className="cameo-nav__tab" end>
-          <span className="cameo-nav__icon" key={footer}><MatchesTabIcon /></span>
+          <span className="cameo-nav__icon relative" key={footer}><MatchesTabIcon />{hasUnread && <span className="absolute -top-0.5 -right-1 h-2 w-2 rounded-full bg-white shadow-[0_0_6px_rgba(255,255,255,0.85)]" aria-label="New activity" />}</span>
           <span className="cameo-nav__label">Matches</span>
         </NavLink>
         <NavLink to={`${publicFeed ? '/login' : '/settings'}${footerPreviewSearch}`} className="cameo-nav__tab" end>
@@ -112,13 +125,13 @@ function AppRoutes() {
   return (
     <div ref={shell} className={`cameo-shell relative isolate mx-auto w-full overflow-hidden${signingIn ? " cameo-shell--signing-in" : ""}`}>
       {preview && (
-        <aside className="absolute inset-x-0 top-0 z-50 flex h-16 items-center justify-between gap-2 bg-amber-100 px-4 text-xs text-black">
-          <span><strong>Previewing @{preview.username} · ownership not verified.</strong><br />
-            Likes, matches, chat and trailers are simulated.</span>
+        <aside className="absolute inset-x-0 top-0 z-50 flex h-14 items-center justify-between gap-2 bg-amber-100 px-4 text-xs text-black">
+          <span><strong>Previewing @{preview.username}</strong><br />
+            Matches are fake for testing purposes.</span>
           <NavLink to="/login" className="shrink-0 underline" onClick={() => useCameoStore.getState().endPublicPreview()}>Exit preview</NavLink>
         </aside>
       )}
-      <div className="absolute inset-x-0 bottom-0" style={{ top: preview ? 64 : 0 }}>
+      <div className="absolute inset-x-0 bottom-0" style={{ top: preview ? 56 : 0 }}>
         <Outlet />
       </div>
     </div>

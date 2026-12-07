@@ -31,13 +31,19 @@ class PreviewInput(BaseModel):
 
 def parse_profile(value, platform):
     value = value.strip()
-    if value.startswith(tuple(host + '/' for host in HOSTS)):
+    low = value.lower()
+    if low.startswith("http://"):
+        value = "https://" + value[7:]
+    elif low.startswith("https://"):
+        value = "https://" + value[8:]
+    elif any(low.startswith(host + "/") for host in HOSTS):
         value = "https://" + value
     if "://" in value:
         parsed = urlsplit(value)
-        if parsed.scheme != "https" or parsed.netloc not in HOSTS:
+        host = (parsed.hostname or "").lower()
+        if parsed.scheme != "https" or parsed.port is not None or host not in HOSTS:
             raise HTTPException(422, "Use an Instagram or TikTok profile link, not another website.")
-        platform = HOSTS[parsed.netloc]
+        platform = HOSTS[host]
         value = parsed.path.strip("/")
         if platform == "tiktok" and not value.startswith("@"):
             raise HTTPException(422, "Use a TikTok profile link, not a video link.")
@@ -55,12 +61,12 @@ def actor_items(actor, payload):
     if not token:
         raise HTTPException(503, "Public profile lookup is unavailable. Try a profile already in the feed.")
     request = Request(
-        f"https://api.apify.com/v2/acts/{actor}/run-sync-get-dataset-items?timeout=20&format=json&clean=true",
+        f"https://api.apify.com/v2/acts/{actor}/run-sync-get-dataset-items?timeout=50&format=json&clean=true",
         data=json.dumps(payload).encode(),
         headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"}, method="POST",
     )
     try:
-        with urlopen(request, timeout=25) as response:
+        with urlopen(request, timeout=55) as response:
             items = json.load(response)
     except (URLError, OSError, ValueError):
         raise HTTPException(502, "Could not load this public profile. Please try another profile.") from None
@@ -127,7 +133,10 @@ def fetch_apify_profile(platform, username):
         items = actor_items("apify~instagram-profile-scraper", {"usernames": [username], "includeAboutSection": False})
         profile = next((p for p in items if isinstance(p, dict) and not p.get("error")
                         and str(p.get("username", "")).lower() == username), None)
-        if not profile or profile.get("isPrivate") is not False:
+        if not profile:
+            raise unavailable
+        is_private = profile.get("private") if "private" in profile else profile.get("isPrivate")
+        if is_private is not False:
             raise unavailable
         return {"name": profile.get("fullName") or username, "bio": profile.get("biography") or ""}, [
             {"caption": p.get("caption") or ""} for p in (profile.get("latestPosts") or [])[:3] if isinstance(p, dict)

@@ -6,6 +6,7 @@ import LiveMatchAvatar from '../components/LiveMatchAvatar'
 import type { LiveMatch } from '../data/types'
 import { canUseLiveChat } from '../services/liveCameoApi'
 import { maxMessageLength, validateMessage } from '../services/messageRules'
+import { markMatchSeen } from '../state/matchReadState'
 import { useCameoStore, useLiveMatches } from '../state/useCameoStore'
 
 const dateFormat = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
@@ -60,6 +61,10 @@ function LiveThread({ match }: { match: LiveMatch }) {
   const scroll = useRef<HTMLElement>(null)
   const sendingRef = useRef(false)
   const chatAvailable = canUseLiveChat(match)
+  const latestThreadMsgId = contents?.messages.at(-1)?.id ?? match.latestMessage?.id ?? 0
+  useEffect(() => {
+    markMatchSeen(match.id, latestThreadMsgId)
+  }, [match.id, latestThreadMsgId])
   const chatMessages = contents?.messages ?? []
   const standaloneIdea = match.idea && !chatMessages.some((message) => message.id === match.idea?.id) ? match.idea : null
   const messageCount = chatMessages.length
@@ -83,8 +88,7 @@ function LiveThread({ match }: { match: LiveMatch }) {
     if (container) container.scrollTop = container.scrollHeight
   }, [messageCount])
 
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
+  async function sendDraft() {
     if (sendingRef.current) return
     const rejected = validateMessage(draft)
     if (rejected) {
@@ -105,6 +109,11 @@ function LiveThread({ match }: { match: LiveMatch }) {
     }
   }
 
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    void sendDraft()
+  }
+
   const label = `Messages with ${match.partner.handle}`
   return (
     <div className="conversation-screen">
@@ -115,7 +124,7 @@ function LiveThread({ match }: { match: LiveMatch }) {
             <LiveMatchAvatar match={match} from={`/cameos/${match.id}/messages`} inConversation />
             <div className="cameos-person-text">
               <h1 className="cameos-display cameos-handle">{match.partner.handle}</h1>
-              {match.mutual && <span className="conversation-via">via {match.mutual.handle}</span>}
+              {match.mutual && <span className="conversation-via">you both know {match.mutual.handle}</span>}
             </div>
           </div>
         </div>
@@ -154,8 +163,10 @@ function LiveThread({ match }: { match: LiveMatch }) {
       {chatAvailable && (
         <footer className="conversation-footer">
           {error && <p className="conversation-error" id="conversation-error" role="alert">{error}</p>}
-          <form className="conversation-form" onSubmit={(event) => void submit(event)}>
+          <form className="conversation-form" onSubmit={submit}>
             <input
+              type="text"
+              enterKeyHint="send"
               aria-label={label}
               aria-describedby={error ? 'conversation-error' : undefined}
               value={draft}
@@ -164,9 +175,15 @@ function LiveThread({ match }: { match: LiveMatch }) {
                 setDraft(event.target.value)
                 setError('')
               }}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+                  event.preventDefault()
+                  void sendDraft()
+                }
+              }}
               placeholder={`Message ${match.partner.handle}…`}
               autoComplete="off"
-              disabled={sending}
+              readOnly={sending}
             />
             <button type="submit" className="conversation-send" aria-label="Send message" disabled={sending || !draft.trim()}>
               <ArrowUp size={16} />

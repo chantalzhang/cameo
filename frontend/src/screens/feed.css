@@ -132,7 +132,7 @@
   pointer-events: none;
 }
 
-.feed-creator-bar button {
+.feed-creator-bar button, .feed-creator-bar a {
   pointer-events: auto;
 }
 
@@ -379,5 +379,232 @@
   height: 44px;
   border-radius: 50%;
   background: rgb(0 0 0 / 65%);
+  color: #fff;
+}
+
+
+.feed-loader {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 14px;
+  background: #000;
+  z-index: 2;
+}
+
+.feed-loader-mark {
+  font-family: var(--font-display, Georgia, serif);
+  font-size: 1.85rem;
+  letter-spacing: -0.02em;
+  color: rgba(255, 255, 255, 0.92);
+  animation: cameo-pulse 1.5s ease-in-out infinite;
+}
+
+.feed-loader-bar {
+  width: 96px;
+  height: 2px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.feed-loader-bar span {
+  display: block;
+  width: 42%;
+  height: 100%;
+  background: rgba(255, 255, 255, 0.85);
+  border-radius: 999px;
+  animation: cameo-slide 1.1s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+@keyframes cameo-pulse {
+  0%, 100% { opacity: 0.45; }
+  50% { opacity: 1; }
+}
+
+@keyframes cameo-slide {
+  0% { transform: translateX(-110%); }
+  100% { transform: translateX(260%); }
+}
+
+
+.feed-live-frame[data-platform='tiktok'] .feed-live-player {
+  /* Clip TikTok's right-side heart/comment/share/gear rail outside the frame. */
+  width: calc(100% + 60px);
+}
+
+
+/* Full-screen "It's a cameo." Match Reveal Overlay */
+.match-reveal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgba(5, 5, 6, 0.86);
+  backdrop-filter: blur(22px) saturate(115%);
+  -webkit-backdrop-filter: blur(22px) saturate(115%);
+}
+
+.match-reveal-spotlight {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(circle at 50% 42%, rgba(255, 255, 255, 0.11), transparent 56%);
+}
+
+.match-reveal-content {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  text-align: center;
+  width: min(100%, 340px);
+}
+
+.match-reveal-portraits {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 28px;
+}
+
+.match-reveal-ring {
+  position: absolute;
+  width: 92px;
+  height: 92px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.55);
+  pointer-events: none;
+}
+
+.match-reveal-portrait {
+  position: relative;
+  width: 88px;
+  height: 88px;
+  border-radius: 50%;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  background: #141416;
+  border: 1.5px solid rgba(255, 255, 255, 0.45);
+  box-shadow: 0 0 0 3px #050506, 0 18px 40px rgba(0, 0, 0, 0.55);
+}
+
+.match-reveal-portrait--left {
+  margin-right: -14px;
+  z-index: 1;
+}
+
+.match-reveal-portrait--right {
+  margin-left: -14px;
+  z-index: 2;
+}
+
+.match-reveal-portrait img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.match-reveal-monogram {
+  font-family: var(--font-display, Georgia, serif);
+  font-size: 1.75rem;
+  color: rgba(255, 255, 255, 0.88);
+}
+
+.match-reveal-eyebrow {
+  margin: 0 0 8px;
+  font-size: 0.68rem;
+  font-weight: 500;
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.52);
+}
+
+.match-reveal-title-mask {
+  overflow: hidden;
+  padding-bottom: 4px;
+}
+
+.match-reveal-title {
+  margin: 0;
+  font-family: var(--font-display, Georgia, serif);
+  font-size: clamp(2.1rem, 8vw, 2.75rem);
+  font-weight: 400;
+  line-height: 1.05;
+  letter-spacing: -0.025em;
+  color: #fff;
+}
+
+.match-reveal-pair {
+  margin: 10px 0 20px;
+  font-size: 0.92rem;
+  color: rgba(255, 255, 255, 0.72);
+  letter-spacing: 0.01em;
+}
+
+.match-reveal-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 14px;
+  margin-bottom: 30px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.06);
+  font-size: 0.78rem;
+  color: rgba(255, 255, 255, 0.82);
+}
+
+.match-reveal-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #fff;
+  animation: cameo-pulse 1.3s ease-in-out infinite;
+}
+
+.match-reveal-actions {
+  display: grid;
+  gap: 12px;
+  width: 100%;
+  max-width: 240px;
+}
+
+.match-reveal-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 46px;
+  padding: 0 24px;
+  border-radius: 999px;
+  background: #fff;
+  color: #000;
+  font-size: 0.92rem;
+  font-weight: 600;
+  text-decoration: none;
+  transition: transform 0.15s ease, opacity 0.15s ease;
+}
+
+.match-reveal-primary:active {
+  transform: scale(0.97);
+}
+
+.match-reveal-secondary {
+  height: 38px;
+  background: transparent;
+  border: 0;
+  color: rgba(255, 255, 255, 0.58);
+  font-size: 0.85rem;
+  cursor: pointer;
+  transition: color 0.15s ease;
+}
+
+.match-reveal-secondary:hover {
   color: #fff;
 }
