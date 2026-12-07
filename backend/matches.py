@@ -130,7 +130,7 @@ def list_matches(response: Response, user: CurrentUser, limit: int = Query(20, g
                 'adult_pair'::text as conversation_mode,
                 json_build_object('member_id', partner.id, 'username', c.username,
                                   'name', c.name, 'profile_url', c.profile_url,
-                                  'avatar_url', to_jsonb(partner)->>'avatar_url', 'platforms', coalesce(nullif(array_remove(array[case when partner.tiktok_open_id is not null then 'tiktok' end, case when partner.instagram_user_id is not null then 'instagram' end], null), '{}'::text[]), case when c.profile_url ilike '%tiktok.com%' then array['tiktok'] when c.profile_url ilike '%instagram.com%' then array['instagram'] else '{}'::text[] end)) as partner,
+                                  'avatar_url', to_jsonb(partner)->>'avatar_url', 'platforms', coalesce(nullif(array_remove(array[case when partner.tiktok_open_id is not null then 'tiktok' end, case when partner.instagram_user_id is not null then 'instagram' end], null), '{}'::text[]), case when c.profile_url ilike '%%tiktok.com%%' then array['tiktok'] when c.profile_url ilike '%%instagram.com%%' then array['instagram'] else '{}'::text[] end)) as partner,
                 coalesce(
                     (
                         select json_build_object('member_id', mut.id, 'username', mc.username, 'name', mc.name)

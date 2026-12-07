@@ -72,7 +72,7 @@ MEMBER_FEED = """
     ),
     tag_signals as (
         select tags.creator_id, tags.kind, tags.slug, tags.label,
-            case when tags.kind = 'role' then complementary.slug is not null or tags.slug = any(prefs.roles)
+            case when tags.kind = 'role' then complementary.slug is not null
                  else tags.slug = any(prefs.styles) end as profile_match,
             coalesce(affinity.support, 0) > (liked.creator_id is not null)::int as likes_match,
             case
@@ -434,9 +434,9 @@ def rank_member_feed(connection, user_id, profile: dict, exclude: list[str], lim
         tag_aff = min(1.0, float(row["affinity"]) / 4.0) if row["affinity"] else 0.0
         learned_pref = (0.65 * pref_sim + 0.35 * tag_aff) if pref_sim is not None else tag_aff
 
-        # 2. Similar + reciprocal complementarity (25%)
-        dir_ab = 1.0 if (row["complementary"] or same_role) else 0.25
-        dir_ba = 1.0 if (row["reverse_complementary"] or same_role) else 0.25
+        # 2. Reciprocal complementarity (25%). Same-role creators get a smaller nudge below.
+        dir_ab = 1.0 if row["complementary"] else 0.25
+        dir_ba = 1.0 if row["reverse_complementary"] else 0.25
         complementarity = (dir_ab + dir_ba) / 2.0
 
         # 3. Geometric-mean reciprocal affinity (20%)
@@ -455,7 +455,7 @@ def rank_member_feed(connection, user_id, profile: dict, exclude: list[str], lim
             viewer_lat, viewer_lon, row.get("candidate_lat"), row.get("candidate_lon")
         )
         recip_boost = 0.95 if row["reciprocal_boost"] else 0.0
-        similar_boost = 0.10 if same_role else 0.0
+        similar_boost = 0.05 if same_role else 0.0
 
         base_score = (
             0.30 * learned_pref
