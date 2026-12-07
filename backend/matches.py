@@ -161,7 +161,7 @@ def list_matches(response: Response, user: CurrentUser, limit: int = Query(20, g
                     )
                 ) as mutual,
                 (select row_to_json(msg) from public.messages msg
-                 where false) as idea,
+                 where msg.match_id = m.id and msg.kind = 'collaboration_idea') as idea,
                 (
                     select row_to_json(msg) from (
                         select id, sender_member_id, kind, body, created_at
@@ -189,7 +189,7 @@ def messages(match_id: UUID, response: Response, user: CurrentUser, after_id: in
     with database() as connection:
         require_match(connection, match_id, user.id)
         return connection.execute("""
-            select * from public.messages where match_id = %s and id > %s and kind <> 'collaboration_idea'
+            select * from public.messages where match_id = %s and id > %s
             order by id limit %s
         """, (match_id, after_id, limit)).fetchall()
 
