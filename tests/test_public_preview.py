@@ -21,11 +21,12 @@ class PublicProfileTests(TestCase):
             ('https://www.instagram.com/Artist/?igsh=abc', 'tiktok', ('instagram', 'artist')),
             ('instagram.com/artist/', 'instagram', ('instagram', 'artist')),
             ('https://www.tiktok.com/@Artist?lang=en', 'instagram', ('tiktok', 'artist')),
+            ('http://instagram.com/artist', 'instagram', ('instagram', 'artist')),
             ('@artist_name', 'tiktok', ('tiktok', 'artist_name')),
         ]:
             self.assertEqual(parse_profile(value, platform), expected)
         for value in ['https://evil.test/artist', 'https://instagram.com.evil.test/artist',
-                      'https://user@instagram.com/artist', 'http://instagram.com/artist',
+                      'https://user@instagram.com/artist', 'https://user:secret@instagram.com/artist',
                       'https://instagram.com/reel/abc', 'https://tiktok.com/@artist/video/123',
                       'https://tiktok.com/artist', '..', '', 'a/b', 'a' * 31]:
             with self.subTest(value=value), self.assertRaises(HTTPException):

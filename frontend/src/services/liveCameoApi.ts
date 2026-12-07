@@ -1,10 +1,11 @@
-import type { LiveMatch, LiveMatchPerson, LiveMessage, LiveTrailer } from '../data/types'
+import type { LiveMatch, LiveMatchPerson, LiveMessage, LiveTrailer, Platform } from '../data/types'
 
 type MatchPersonResponse = {
   member_id: string
   username: string
   name: string | null
   avatar_url?: string | null
+  platforms?: string[] | null
 }
 
 type MessageResponse = {
@@ -21,6 +22,7 @@ type MatchResponse = {
   mutual?: MatchPersonResponse | null
   conversation_mode?: LiveMatch['conversationMode']
   idea: MessageResponse | null
+  latest_message?: MessageResponse | null
   trailer?: {
     status: LiveTrailer['status']
     video_url?: string | null
@@ -51,7 +53,14 @@ function post<T>(path: string, body: object, signal?: AbortSignal) {
 
 function person(row: MatchPersonResponse): LiveMatchPerson {
   const username = row.username.replace(/^@/, '')
-  return { memberId: row.member_id, handle: `@${username}`, name: row.name || username, avatarUrl: mediaUrl(row.avatar_url) }
+  const platforms = (row.platforms ?? []).filter((platform): platform is Platform => platform === 'tiktok' || platform === 'instagram')
+  return {
+    memberId: row.member_id,
+    handle: `@${username}`,
+    name: row.name || username,
+    avatarUrl: mediaUrl(row.avatar_url),
+    platforms,
+  }
 }
 
 function message(row: MessageResponse): LiveMessage {
@@ -81,6 +90,7 @@ export const liveCameoApi = {
       mutual: row.mutual ? person(row.mutual) : undefined,
       conversationMode: row.conversation_mode,
       idea: row.idea ? message(row.idea) : null,
+      latestMessage: row.latest_message ? message(row.latest_message) : null,
       trailer: row.trailer ? {
         status: row.trailer.status,
         videoUrl: mediaUrl(row.trailer.video_url),

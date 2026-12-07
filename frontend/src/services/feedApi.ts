@@ -32,6 +32,7 @@ interface LiveFeedPost {
     bio?: string | null
     category?: string | null
     avatar_url?: string | null
+    profile_url?: string | null
     member_id?: string | null
   }
 }
@@ -47,7 +48,7 @@ export interface LiveReelEntry {
     sourceUrl?: string
     embedUrl?: string
   }
-  creator: { id: string; name: string; handle: string; bio: string; avatar?: string }
+  creator: { id: string; name: string; handle: string; bio: string; avatar?: string; profileUrl?: string }
   postId: string
   memberId?: string
   mutualName?: string
@@ -131,6 +132,7 @@ function toEntry(row: LiveFeedPost): LiveReelEntry[] {
       handle: `@${username}`,
       avatar: mediaUrl(row.creator.avatar_url),
       bio: row.creator.bio?.trim() || '',
+      profileUrl: allowedUrl(row.creator.profile_url)?.href,
     },
     memberId,
     mutualName: row.introduction?.mutual_name || row.introduction?.mutualCreatorName || undefined,

@@ -97,6 +97,7 @@ export interface LiveMatchPerson {
   memberId: string
   handle: string
   name: string
+  platforms?: Platform[]
 }
 
 export interface LiveMessage {
@@ -119,5 +120,6 @@ export interface LiveMatch {
   mutual?: LiveMatchPerson
   conversationMode?: 'adult_pair' | 'moderated_group'
   idea: LiveMessage | null
+  latestMessage?: LiveMessage | null
   trailer: LiveTrailer | null
 }

@@ -41,7 +41,7 @@ def parse_profile(value, platform):
     if "://" in value:
         parsed = urlsplit(value)
         host = (parsed.hostname or "").lower()
-        if parsed.scheme != "https" or parsed.port is not None or host not in HOSTS:
+        if parsed.username or parsed.password or parsed.scheme != "https" or parsed.port is not None or host not in HOSTS:
             raise HTTPException(422, "Use an Instagram or TikTok profile link, not another website.")
         platform = HOSTS[host]
         value = parsed.path.strip("/")

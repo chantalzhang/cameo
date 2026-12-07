@@ -46,10 +46,10 @@ class RemixApiTests(unittest.TestCase):
         ]
         conn = _FakeConnection(
             [
-                {"match_id": m_ready, "status": "ready", "has_output": True},
-                {"match_id": m_queued, "status": "queued", "has_output": False},
-                {"match_id": m_failed, "status": "failed", "has_output": False},
-                {"match_id": m_ext_ready, "status": "queued", "has_output": False},
+                {"match_id": m_ready, "status": "ready", "has_output": True, "is_released": True},
+                {"match_id": m_queued, "status": "queued", "has_output": False, "is_released": False},
+                {"match_id": m_failed, "status": "failed", "has_output": False, "is_released": False},
+                {"match_id": m_ext_ready, "status": "queued", "has_output": False, "is_released": False},
             ]
         )
         out = attach_remix_trailers(conn, matches)
