@@ -213,7 +213,7 @@ def preview(body: PreviewInput, response: Response):
         connection.execute("""
             delete from public.public_profile_previews
             where requested_at < now() - interval '24 hours'
-               or (profile is null and requested_at < now() - interval '1 hour')
+               or (profile is null and requested_at < now() - interval '5 minutes')
         """)
         cached = connection.execute(
             "select profile from public.public_profile_previews where platform = %s and username = %s", (platform, username)
@@ -221,7 +221,7 @@ def preview(body: PreviewInput, response: Response):
         if cached:
             if cached["profile"] is not None:
                 return cached["profile"]
-            raise HTTPException(429, "This profile was requested recently. Try another profile or retry in an hour.")
+            raise HTTPException(429, "This profile was requested recently. Try another profile or retry in a few minutes.")
         catalog = catalog_profile(connection, platform, username, profile_url)
         if catalog:
             return catalog
@@ -229,7 +229,7 @@ def preview(body: PreviewInput, response: Response):
             select count(*) as n from public.public_profile_previews
             where requested_at >= now() - interval '1 hour'
         """).fetchone()["n"]
-        if used >= 20:
+        if used >= 1000:
             raise HTTPException(429, "The demo profile lookup limit has been reached. Please try again later.")
         connection.execute("insert into public.public_profile_previews (platform, username) values (%s, %s)", (platform, username))
         roles = connection.execute("select slug, label from public.creative_roles order by slug").fetchall()
