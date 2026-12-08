@@ -1,5 +1,6 @@
 import { motion, useReducedMotion } from 'motion/react'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { Link } from 'react-router-dom'
 
 interface MatchRevealProps {
   partnerHandle: string
@@ -7,6 +8,8 @@ interface MatchRevealProps {
   partnerAvatar?: string
   selfHandle?: string
   selfAvatar?: string
+  tutorial: boolean
+  partnerId: string
   onDismiss: () => void
 }
 
@@ -52,33 +55,43 @@ export default function MatchRevealOverlay({
   partnerAvatar,
   selfHandle,
   selfAvatar,
+  tutorial,
+  partnerId,
   onDismiss,
 }: MatchRevealProps) {
   const reduceMotion = useReducedMotion()
 
+  const dialogRef = useRef<HTMLDialogElement>(null)
+  const matchesLink = useRef<HTMLAnchorElement>(null)
+
   useEffect(() => {
+    const dialog = dialogRef.current
+    if (!dialog) return
+    dialog.showModal()
+    matchesLink.current?.focus({ preventScroll: true })
+    return () => dialog.close()
+  }, [])
+
+  useEffect(() => {
+    if (tutorial) return
     const timer = window.setTimeout(onDismiss, 2200)
-    function onKeyDown(event: KeyboardEvent) {
-      if (event.key === 'Escape') onDismiss()
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => {
-      window.clearTimeout(timer)
-      window.removeEventListener('keydown', onKeyDown)
-    }
-  }, [onDismiss])
+    return () => window.clearTimeout(timer)
+  }, [onDismiss, tutorial])
 
   return (
-    <motion.div
+    <motion.dialog
+      ref={dialogRef}
       className="match-reveal-backdrop"
-      role="status"
-      aria-live="polite"
       aria-labelledby="match-reveal-title"
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
       transition={{ duration: 0.28, ease: 'easeOut' }}
-      onClick={onDismiss}
+      onClick={tutorial ? undefined : onDismiss}
+      onCancel={(event) => {
+        event.preventDefault()
+        onDismiss()
+      }}
     >
       <div className="match-reveal-spotlight" aria-hidden="true" />
 
@@ -124,7 +137,7 @@ export default function MatchRevealOverlay({
             animate={{ y: 0, opacity: 1 }}
             transition={{ duration: 0.46, ease: [0.22, 1, 0.36, 1], delay: 0.22 }}
           >
-            It&rsquo;s a cameo.
+            <span className="match-reveal-title-lead">It&rsquo;s a</span>{' '}cameo.
           </motion.h2>
         </div>
 
@@ -136,7 +149,19 @@ export default function MatchRevealOverlay({
         >
           {selfHandle ? `${selfHandle} × ${partnerHandle}` : partnerHandle}
         </motion.p>
+        {tutorial && (
+          <motion.div
+            initial={{ opacity: 0, y: reduceMotion ? 0 : 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.36, delay: 0.46 }}
+          >
+            <Link ref={matchesLink} className="match-reveal-primary" to="/cameos"
+              state={{ remixTutorialPartnerId: partnerId }}>
+              Go to Matches
+            </Link>
+          </motion.div>
+        )}
       </div>
-    </motion.div>
+    </motion.dialog>
   )
 }

@@ -1,21 +1,92 @@
-import { motion } from 'motion/react'
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { ArrowDown } from 'lucide-react'
+import { motion, useReducedMotion } from 'motion/react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Link, useLocation } from 'react-router-dom'
 import { getAcquaintance, getCreator } from '../data/mock'
 import LiveMatchAvatar from '../components/LiveMatchAvatar'
 import { PlatformIcon } from '../components/PlatformIcon'
 import { canUseLiveChat } from '../services/liveCameoApi'
 import { getMatchBadge, subscribeMatchReadState } from '../state/matchReadState'
 import { hasUnwatchedTrailer, useCameoStore, useLiveMatches } from '../state/useCameoStore'
+import { shouldShowHint, useMemberTutorialScope } from '../state/tutorialProgress'
 import './cameos.css'
 
 export default function Cameos() {
   const isLive = useCameoStore((state) => state.session?.kind === 'live')
-  return isLive ? <LiveCameos /> : <DemoCameos />
+  const { state } = useLocation()
+  const tutorialPartnerId = typeof state?.remixTutorialPartnerId === 'string' ? state.remixTutorialPartnerId : undefined
+  return isLive ? <LiveCameos tutorialPartnerId={tutorialPartnerId} /> : <DemoCameos tutorialPartnerId={tutorialPartnerId} />
 }
 
-function LiveCameos() {
+function RemixRingHint({ available }: { available: boolean }) {
+  const scope = useMemberTutorialScope()
+  if (!available || !shouldShowHint(scope, 'remix')) return null
+
+  return (
+    <motion.p className="remix-ring-hint" initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
+      Tap a profile photo with a moving ring to watch your new Remix.
+    </motion.p>
+  )
+}
+
+function RemixTutorial({ handle }: { handle?: string }) {
+  const reduceMotion = useReducedMotion()
+
+  return (
+    <motion.aside className="remix-tutorial" aria-label="Remix tutorial"
+      initial={reduceMotion ? false : { opacity: 0, y: 10 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.42, delay: 0.06, ease: [0.22, 1, 0.36, 1] }}>
+      <p>
+        You match when you and another creator like each other’s videos.
+        CAMEO then makes a Remix, a short video that combines your clips and gives you a first look at what you could make together.
+      </p>
+      <div aria-live="polite">
+        <motion.p key={handle ?? 'waiting'} id={handle ? 'remix-tutorial-action' : undefined}
+          className="remix-tutorial-action"
+          initial={reduceMotion ? false : { opacity: 0, y: 4 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ delay: handle ? 0.08 : 0.2, duration: 0.32, ease: 'easeOut' }}>
+          {handle ? (
+            <>
+              <ArrowDown size={15} aria-hidden="true" />
+              Tap {handle}’s profile photo to watch the Remix.
+            </>
+          ) : 'Look for a moving ring around the profile photo when the Remix is ready.'}
+        </motion.p>
+      </div>
+    </motion.aside>
+  )
+}
+
+function useNewRemixRings<T>(matches: T[], getId: (match: T) => string, isReady: (match: T) => boolean) {
+  const waiting = useRef(new Set<string>())
+  const [entrances, setEntrances] = useState<Set<string>>(() => new Set())
+
+  useLayoutEffect(() => {
+    const newlyReady = matches.filter(match => isReady(match) && waiting.current.has(getId(match)))
+    waiting.current = new Set(matches.filter(match => !isReady(match)).map(getId))
+    if (newlyReady.length) {
+      setEntrances(previous => new Set([...previous, ...newlyReady.map(getId)]))
+    }
+  }, [matches, getId, isReady])
+
+  return entrances
+}
+
+const getMatchId = (match: { id: string }) => match.id
+const isLiveRemixReady = (match: import('../data/types').LiveMatch) =>
+  match.trailer?.status === 'ready' && Boolean(match.trailer.videoUrl)
+
+function LiveCameos({ tutorialPartnerId }: { tutorialPartnerId?: string }) {
   const matches = useCameoStore((state) => state.liveMatches)
+  const watchedTrailers = useCameoStore((state) => state.liveWatchedTrailers)
+  const ringEntrances = useNewRemixRings(matches, getMatchId, isLiveRemixReady)
+  const readyMatches = matches.filter(isLiveRemixReady)
+  const unwatched = readyMatches.find(match => !watchedTrailers.includes(match.id))
+  const tutorialMatch = tutorialPartnerId
+    ? readyMatches.find(match => match.partner.memberId === tutorialPartnerId) ?? unwatched
+    : undefined
   const status = useCameoStore((state) => state.liveMatchesStatus)
   const loadMatches = useCameoStore((state) => state.loadLiveMatches)
   const selfMemberId = useCameoStore((state) => (state.session?.kind === 'live' ? state.session.memberId : undefined))
@@ -42,7 +113,7 @@ function LiveCameos() {
   return (
     <div
       ref={scrollerRef}
-      className="cameos-screen"
+      className={`cameos-screen${tutorialPartnerId && !tutorialMatch ? ' cameos-screen--remix-waiting' : ''}`}
       onTouchStart={(event) => {
         const scroller = scrollerRef.current
         if (scroller && scroller.scrollTop <= 2 && event.touches.length === 1) {
@@ -80,11 +151,13 @@ function LiveCameos() {
             </span>
           )}
         </div>
+        {tutorialPartnerId ? <RemixTutorial handle={tutorialMatch?.partner.handle} /> :
+          <RemixRingHint available={Boolean(unwatched)} />}
         <section aria-label="Creator matches" className="cameos-list">
           {matches.map((match) => (
             <motion.article
               layout="position"
-              className="cameos-row"
+              className={`cameos-row${match.id === tutorialMatch?.id ? ' cameos-row--remix-target' : ''}`}
               key={match.id}
               initial={{ opacity: 0, y: 6 }}
               animate={{ opacity: 1, y: 0 }}
@@ -96,7 +169,7 @@ function LiveCameos() {
                 return (
                   <div className="cameos-person w-full justify-between">
                     <div className="flex min-w-0 items-center gap-3.5">
-                      <LiveMatchAvatar match={match} from="/cameos" />
+                      <LiveMatchAvatar match={match} from="/cameos" revealRing={ringEntrances.has(match.id)} tutorialTarget={match.id === tutorialMatch?.id} />
                       <Link
                         viewTransition
                         to={`/cameos/${match.id}/messages`}
@@ -164,14 +237,19 @@ function LiveCameos() {
   )
 }
 
-function DemoCameos() {
+function DemoCameos({ tutorialPartnerId }: { tutorialPartnerId?: string }) {
   const cameos = useCameoStore((state) => state.cameos)
+  const ringEntrances = useNewRemixRings(cameos, getMatchId, hasUnwatchedTrailer)
+  const tutorialMatch = cameos.find(cameo => cameo.creatorId === tutorialPartnerId && hasUnwatchedTrailer(cameo))
+  const tutorialHandle = tutorialMatch && getCreator(tutorialMatch.creatorId)?.handle
 
   return (
-    <div className="cameos-screen">
+    <div className={`cameos-screen${tutorialPartnerId && !tutorialMatch ? ' cameos-screen--remix-waiting' : ''}`}>
       <header className="cameos-brand"><span className="cameos-display">cameo.</span></header>
       <main className="cameos-main">
         <h1>Matches</h1>
+        {tutorialPartnerId ? <RemixTutorial handle={tutorialHandle} /> :
+          <RemixRingHint available={cameos.some(hasUnwatchedTrailer)} />}
         <section aria-label="Creator matches" className="cameos-list">
           {cameos.map((cameo) => {
             const creator = getCreator(cameo.creatorId)
@@ -179,14 +257,17 @@ function DemoCameos() {
             if (!creator || !mutual) return null
 
             const unwatchedTrailer = hasUnwatchedTrailer(cameo)
+            const tutorialTarget = cameo.id === tutorialMatch?.id
 
             return (
-              <motion.article layout="position" className="cameos-row" key={cameo.id}>
+              <motion.article layout="position"
+                className={`cameos-row${tutorialTarget ? ' cameos-row--remix-target' : ''}`} key={cameo.id}>
                 <div className="cameos-person">
                   <Link viewTransition
                     to={`/cameos/${cameo.id}/trailer`}
                     state={{ from: '/cameos' }}
-                    className={`cameos-avatar-link${unwatchedTrailer ? ' cameos-avatar-montage' : ''}`}
+                    className={`cameos-avatar-link${unwatchedTrailer ? ' cameos-avatar-montage' : ''}${unwatchedTrailer && ringEntrances.has(cameo.id) ? ' cameos-avatar-montage--new' : ''}`}
+                    aria-describedby={tutorialTarget ? 'remix-tutorial-action' : undefined}
                     aria-label={`Open ${unwatchedTrailer ? "unwatched " : ""}trailer for ${creator.handle}`}
                   >
                     <img className="cameos-avatar" style={{ viewTransitionName: `cameo-creator-${creator.id}` }} src={creator.avatar} alt="" />

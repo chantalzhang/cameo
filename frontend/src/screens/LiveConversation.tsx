@@ -50,12 +50,23 @@ function BackToMatches() {
   )
 }
 
+const threadDrafts = new Map<string, string>()
+
 function LiveThread({ match }: { match: LiveMatch }) {
   const memberId = useCameoStore((state) => state.session?.kind === 'live' ? state.session.memberId : null)
   const contents = useCameoStore((state) => state.liveThreads[match.id])
   const loadMessages = useCameoStore((state) => state.loadLiveMessages)
   const sendMessage = useCameoStore((state) => state.sendLiveMessage)
-  const [draft, setDraft] = useState('')
+  const draftKey = JSON.stringify([memberId, match.id])
+  const [sentMessageId, setSentMessageId] = useState<number>()
+  const [draft, setDraft] = useState(() => threadDrafts.get(draftKey) ?? '')
+  const followLatest = useRef(true)
+
+  function updateDraft(value: string) {
+    if (value) threadDrafts.set(draftKey, value)
+    else threadDrafts.delete(draftKey)
+    setDraft(value)
+  }
   const [error, setError] = useState('')
   const [sending, setSending] = useState(false)
   const scroll = useRef<HTMLElement>(null)
@@ -85,7 +96,7 @@ function LiveThread({ match }: { match: LiveMatch }) {
 
   useEffect(() => {
     const container = scroll.current
-    if (container) container.scrollTop = container.scrollHeight
+    if (container && followLatest.current) container.scrollTop = container.scrollHeight
   }, [messageCount])
 
   async function sendDraft() {
@@ -99,8 +110,8 @@ function LiveThread({ match }: { match: LiveMatch }) {
     setSending(true)
     setError('')
     try {
-      await sendMessage(match.id, draft)
-      setDraft('')
+      setSentMessageId(await sendMessage(match.id, draft))
+      updateDraft('')
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'Could not send your message.')
     } finally {
@@ -130,7 +141,11 @@ function LiveThread({ match }: { match: LiveMatch }) {
         </div>
       </header>
 
-      <main className="conversation-scroll" ref={scroll} aria-label={label}>
+      <main className="conversation-scroll" ref={scroll} aria-label={label}
+        onScroll={event => {
+          const { scrollHeight, scrollTop, clientHeight } = event.currentTarget
+          followLatest.current = scrollHeight - scrollTop - clientHeight < 72
+        }}>
         <div role="log" className="conversation-thread" aria-label="Messages">
           {!chatAvailable && <p className="cameos-muted">Messaging is unavailable for this match.</p>}
           {chatAvailable && !contents?.ready && !contents?.error && <p role="status">Loading messages…</p>}
@@ -150,7 +165,7 @@ function LiveThread({ match }: { match: LiveMatch }) {
             return (
               <Fragment key={message.id}>
                 {day && (!previous || messageDay(previous.timestamp) !== day) && <div className="conversation-date">{day}</div>}
-                <div className={`conversation-bubble${isMine ? ' conversation-bubble--you' : ''}`}>
+                <div className={`conversation-bubble${isMine ? ' conversation-bubble--you' : ''}${message.id === sentMessageId ? ' conversation-bubble--sent' : ''}`}>
                   <span className={isIdea ? 'conversation-sender' : 'sr-only'}>{sender}</span>
                   <p>{message.text}</p>
                 </div>
@@ -172,7 +187,7 @@ function LiveThread({ match }: { match: LiveMatch }) {
               value={draft}
               maxLength={maxMessageLength}
               onChange={(event) => {
-                setDraft(event.target.value)
+                updateDraft(event.target.value)
                 setError('')
               }}
               onKeyDown={(event) => {

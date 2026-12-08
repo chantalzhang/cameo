@@ -1,9 +1,12 @@
+import { useLocation } from 'react-router-dom'
+import { animationTestBuild } from '../components/AnimationTestMenu'
 import { Heart, Play, Volume2, VolumeX, X } from 'lucide-react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { KeyboardEvent, MouseEvent } from 'react'
 import TikTokPlayer from '../components/TikTokPlayer'
-import FeedTutorial, { completeFeedTutorial, shouldShowFeedTutorial } from '../components/FeedTutorial'
+import FeedWalkthrough, { type LikeWalkthroughStyle } from '../components/FeedWalkthrough'
+import { completeHint, shouldShowHint } from '../state/tutorialProgress'
 import MatchRevealOverlay from '../components/MatchRevealOverlay'
 import { PlatformIcon } from '../components/PlatformIcon'
 import { feedVideos, getAcquaintance, getCreator } from '../data/mock'
@@ -28,8 +31,10 @@ interface ReelProps extends ReelEntry {
   setMuted: (muted: boolean) => void
   suspended: boolean
   liked: boolean
+  onPlaying: (id: string) => void
   likeEnabled: boolean
   likeDisabled: boolean
+  likeGuide?: LikeWalkthroughStyle
   onSwipe: (direction: number) => void
   onLike: () => void
   onDetails: (view: 'creator' | 'source') => void
@@ -40,14 +45,22 @@ const demoEntries: ReelEntry[] = feedVideos.flatMap((reel) => {
   return creator ? [{ reel, creator, demo: true, mutualName: getAcquaintance(reel.mutualId)?.name }] : []
 })
 
+// Put the reciprocal-like fixture one swipe into the animation preview.
+const animationTestEntries = [
+  ...demoEntries.slice(0, 1),
+  ...demoEntries.filter(entry => entry.reel.id === 'city-dusk'),
+  ...demoEntries.slice(1).filter(entry => entry.reel.id !== 'city-dusk'),
+]
+
 function platformName(platform: FeedVideo['platform']) {
   return platform === 'tiktok' ? 'TikTok' : 'Instagram'
 }
 
-function Reel({ reel, creator, matchNiche, active, nearby, warming, muted, setMuted, suspended, liked, likeEnabled, likeDisabled, onSwipe, onLike, onDetails }: ReelProps) {
+function Reel({ reel, creator, matchNiche, active, nearby, warming, muted, setMuted, suspended, liked, likeEnabled, likeDisabled, likeGuide, onPlaying, onSwipe, onLike, onDetails }: ReelProps) {
   const swipeStart = useRef<{ x: number; y: number } | null>(null)
   const videoRef = useRef<HTMLVideoElement>(null)
   const tapTimer = useRef<number | undefined>(undefined)
+  const [firstFrame, setFirstFrame] = useState(false)
   const [playing, setPlaying] = useState(false)
   const [userPaused, setUserPaused] = useState(false)
   const [autoplayBlocked, setAutoplayBlocked] = useState(false)
@@ -127,7 +140,6 @@ function Reel({ reel, creator, matchNiche, active, nearby, warming, muted, setMu
       aria-hidden={!active}
       aria-label={reel.caption || `Reel by ${creator.handle}`}
     >
-      {reel.poster && <img className="feed-media" src={reel.poster} alt="" loading={nearby ? 'eager' : 'lazy'} />}
       {reel.videoUrl && <video
         ref={videoRef}
         className="feed-media"
@@ -143,6 +155,18 @@ function Reel({ reel, creator, matchNiche, active, nearby, warming, muted, setMu
           setPlaying(true)
           setAutoplayBlocked(false)
         }}
+        onEmptied={() => setFirstFrame(false)}
+        onPlaying={(event) => {
+          const player = event.currentTarget
+          const source = player.currentSrc
+          const showFrame = () => {
+            if (!player.isConnected || player.currentSrc !== source) return
+            setFirstFrame(true)
+            onPlaying(reel.id)
+          }
+          if (!firstFrame && player.requestVideoFrameCallback) player.requestVideoFrameCallback(showFrame)
+          else showFrame()
+        }}
         onPause={() => setPlaying(false)}
         onError={() => {
           setPlaying(false)
@@ -150,6 +174,7 @@ function Reel({ reel, creator, matchNiche, active, nearby, warming, muted, setMu
         }}
         onLoadedData={() => setUnavailable(false)}
       />}
+      {reel.poster && <img className="feed-media video-cover" data-frame-ready={nearby && firstFrame} src={reel.poster} alt="" loading={nearby ? 'eager' : 'lazy'} />}
       <div className="feed-scrim" aria-hidden="true" />
       {reel.videoUrl && <button
         className="feed-playback"
@@ -157,6 +182,7 @@ function Reel({ reel, creator, matchNiche, active, nearby, warming, muted, setMu
         onClick={handleVideoTap}
         disabled={unavailable}
         aria-label={playing ? 'Pause video' : 'Play video'}
+        aria-describedby={likeGuide === 'double-tap' ? 'feed-walkthrough-instruction' : undefined}
       >
         {active && !playing && !unavailable && (userPaused || autoplayBlocked) && (
           <span className="feed-play-icon"><Play size={25} fill="currentColor" aria-hidden="true" /></span>
@@ -165,7 +191,7 @@ function Reel({ reel, creator, matchNiche, active, nearby, warming, muted, setMu
       {unavailable && <p className="feed-unavailable" role="status">Video unavailable</p>}
 
       {!reel.videoUrl && (
-        (active || nearby) && !suspended && reel.embedUrl ? (
+        active && !suspended && reel.embedUrl ? (
           <div className="feed-live-frame" data-platform={reel.platform}>
             {reel.platform === 'tiktok' ? (
               <TikTokPlayer src={reel.embedUrl} title={`TikTok video by ${creator.handle}`} warming={warming || !active} />
@@ -204,7 +230,7 @@ function Reel({ reel, creator, matchNiche, active, nearby, warming, muted, setMu
               </div>
             )}
           </div>
-        ) : (
+        ) : active ? (
           <div className="feed-live-preview">
             <span className="feed-details-meta">{sourceLabel}</span>
             {reel.caption && <p>{reel.caption}</p>}
@@ -214,7 +240,7 @@ function Reel({ reel, creator, matchNiche, active, nearby, warming, muted, setMu
               </a>
             ) : null}
           </div>
-        )
+        ) : null
       )}
 
       <div className="feed-creator-bar">
@@ -252,13 +278,14 @@ function Reel({ reel, creator, matchNiche, active, nearby, warming, muted, setMu
             </a>
           )}
           {likeEnabled && <motion.button
-            className="feed-like"
+            className={likeGuide === 'heart' ? 'feed-like feed-like--guided' : 'feed-like'}
             type="button"
             initial={false}
             animate={{ scale: liked && active && !reduceMotion ? [1, 1.17, 1] : 1 }}
             whileTap={reduceMotion ? undefined : { scale: 0.9 }}
             transition={{ duration: 0.22, ease: 'easeOut' }}
             aria-label={`Cameo like for ${creator.handle}`}
+            aria-describedby={likeGuide === 'heart' ? 'feed-walkthrough-instruction' : undefined}
             aria-pressed={liked}
             disabled={likeDisabled}
             onClick={onLike}
@@ -350,25 +377,44 @@ function mergeFeedEntries(existing: LiveReelEntry[], incoming: LiveReelEntry[]) 
 }
 
 export function Feed({ publicFeed = false }: { publicFeed?: boolean }) {
+  const location = useLocation()
   const memberId = useCameoStore((state) => state.session?.kind === 'live' ? state.session.memberId : undefined)
   const preview = useCameoStore(selectPublicPreview)
   const mode = publicFeed ? 'public' : memberId ? 'member' : preview ? 'preview' : 'demo'
   const feedKey = mode === 'member' ? `member:${memberId}` : `${mode}:${preview?.platform}:${preview?.username}`
-  return <FeedContent key={feedKey} feedKey={feedKey} mode={mode} preview={mode === 'preview' ? preview : undefined} />
+  const test = animationTestBuild && location.state?.animationTest
+  const matchFixture = Boolean(test?.match)
+  const likeTutorial = test?.likeTutorial === true
+  return <FeedContent key={test ? `${feedKey}:${location.key}` : feedKey} feedKey={feedKey}
+    mode={mode} preview={mode === 'preview' ? preview : undefined} matchFixture={matchFixture} likeTutorial={likeTutorial} />
 }
 
-function FeedContent({ mode, preview, feedKey }: { mode: FeedMode; preview?: PublicProfilePreview; feedKey: string }) {
-  const [showTutorial, setShowTutorial] = useState(() => shouldShowFeedTutorial(feedKey))
+function FeedContent({ mode, preview, feedKey, matchFixture, likeTutorial }: {
+  mode: FeedMode
+  preview?: PublicProfilePreview
+  feedKey: string
+  matchFixture: boolean
+  likeTutorial: boolean
+}) {
+  const [walkthrough, setWalkthrough] = useState<'swipe' | 'like' | 'done'>(() =>
+    likeTutorial ? 'like' : shouldShowHint(feedKey, 'feed') ? 'swipe' : 'done')
   const [snapshot] = useState(() => {
     const recent = feedSnapshots.get(feedKey)
     return recent && Date.now() - recent.fetchedAt < 120_000 ? recent : undefined
   })
   const fetchedAt = useRef(snapshot?.fetchedAt ?? 0)
   const scrollerRef = useRef<HTMLDivElement>(null)
-  const [activeIndex, setActiveIndex] = useState(snapshot?.activeIndex ?? 0)
+  const initialIndex = useRef(matchFixture || likeTutorial
+    ? animationTestEntries.findIndex(entry => entry.reel.id === 'city-dusk')
+    : snapshot?.activeIndex ?? 0)
+  const [activeIndex, setActiveIndex] = useState(initialIndex.current)
   const [suspended, setSuspended] = useState(document.hidden)
   const [details, setDetails] = useState<(ReelEntry & { view: 'creator' | 'source' }) | null>(null)
-  const [matchedCreator, setMatchedCreator] = useState<ReelEntry['creator'] | null>(null)
+  const [matchReveal, setMatchReveal] = useState<{ creator: ReelEntry['creator']; tutorial: boolean } | null>(null)
+  const matchedCreator = matchReveal?.creator
+  const dismissMatchReveal = useCallback(() => setMatchReveal(null), [])
+  const matchRevealTimer = useRef<number | undefined>(undefined)
+  useEffect(() => () => window.clearTimeout(matchRevealTimer.current), [])
   const [selfProfile, setSelfProfile] = useState<{ handle?: string; avatar?: string } | null>(null)
   useEffect(() => {
     if (mode !== 'member') return
@@ -384,15 +430,19 @@ function FeedContent({ mode, preview, feedKey }: { mode: FeedMode; preview?: Pub
   const [page, setPage] = useState(snapshot?.page ?? initialPage)
   const [loading, setLoading] = useState(false)
   const [likeNotice, setLikeNotice] = useState('')
-  const [pendingLike, setPendingLike] = useState<string | null>(null)
+  const [pendingLikes, setPendingLikes] = useState<string[]>([])
+  const [playingReel, setPlayingReel] = useState<string>()
+  const rerankTimer = useRef<number | undefined>(undefined)
+  const retryPage = useRef<{ offset: number; excluded: string[]; refresh: boolean } | undefined>(undefined)
   const newestSeen = useRef(snapshot?.seen ?? 0)
   const pageRequest = useRef<AbortController | null>(null)
-  const likeInFlight = useRef(false)
+  const likesInFlight = useRef(new Set<string>())
   const mounted = useRef(false)
   const pullStartY = useRef<number | null>(null)
   const pullTriggered = useRef(false)
   const lastTopRefresh = useRef(0)
-  const entries: ReelEntry[] = mode === 'demo' ? demoEntries : page.entries
+  const demoFeed = animationTestBuild ? animationTestEntries : demoEntries
+  const entries: ReelEntry[] = mode === 'demo' ? demoFeed : page.entries
   const muted = useCameoStore((state) => state.muted)
   const setMuted = useCameoStore((state) => state.setMuted)
   const likedIds = useCameoStore((state) => state.likedCreatorIds)
@@ -405,12 +455,18 @@ function FeedContent({ mode, preview, feedKey }: { mode: FeedMode; preview?: Pub
     pageRequest.current?.abort()
     const request = new AbortController()
     pageRequest.current = request
+    retryPage.current = { offset, excluded, refresh }
     setLoading(true)
     setPage((current) => ({ ...current, notice: undefined }))
 
     try {
       const result = await loadLiveFeed(mode === 'preview' ? 'public' : mode, offset, request.signal, excluded, preview)
       if (request.signal.aborted) return
+      if (refresh && !excluded.length) {
+        newestSeen.current = 0
+        setActiveIndex(0)
+        scrollerRef.current?.scrollTo({ top: 0, behavior: 'instant' })
+      }
       fetchedAt.current = Date.now()
       setPage((current) => {
         const kept = refresh ? (excluded.length ? current.entries.slice(0, newestSeen.current + 1) : []) : current.entries
@@ -439,10 +495,6 @@ function FeedContent({ mode, preview, feedKey }: { mode: FeedMode; preview?: Pub
     const now = Date.now()
     if (now - lastTopRefresh.current < 1200) return
     lastTopRefresh.current = now
-    newestSeen.current = 0
-    setActiveIndex(0)
-    scrollerRef.current?.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior })
-    setPage(initialPage)
     void fetchPage(0, [], true)
   }, [fetchPage, mode])
 
@@ -453,8 +505,10 @@ function FeedContent({ mode, preview, feedKey }: { mode: FeedMode; preview?: Pub
   }, [refreshFromTop])
 
   useLayoutEffect(() => {
-    if (snapshot) scrollerRef.current?.children[snapshot.activeIndex]?.scrollIntoView({ block: 'start', behavior: 'instant' })
-  }, [snapshot])
+    const scroller = scrollerRef.current
+    const target = scroller?.children[initialIndex.current]
+    if (target instanceof HTMLElement) scroller?.scrollTo({ top: target.offsetTop, behavior: 'instant' })
+  }, [])
 
   useEffect(() => {
     if (!page.entries.length) return
@@ -477,6 +531,7 @@ function FeedContent({ mode, preview, feedKey }: { mode: FeedMode; preview?: Pub
     }
     return () => {
       mounted.current = false
+      window.clearTimeout(rerankTimer.current)
       pageRequest.current?.abort()
       pageRequest.current = null
     }
@@ -509,6 +564,9 @@ function FeedContent({ mode, preview, feedKey }: { mode: FeedMode; preview?: Pub
       if (next !== undefined) {
         newestSeen.current = Math.max(newestSeen.current, next)
         setActiveIndex(next)
+        if (next !== initialIndex.current) {
+          setWalkthrough(current => current === 'swipe' ? 'like' : current)
+        }
       }
     }, { root: scroller, threshold: [0, 0.49, 0.5, 0.51, 0.75, 1] })
 
@@ -525,33 +583,57 @@ function FeedContent({ mode, preview, feedKey }: { mode: FeedMode; preview?: Pub
   }, [])
 
 
+  function finishWalkthrough() {
+    completeHint(feedKey, 'feed')
+    setWalkthrough('done')
+  }
+
+  function revealMatch(creator: ReelEntry['creator'], tutorial: boolean) {
+    if (!tutorial || reduceMotion) {
+      setMatchReveal({ creator, tutorial })
+      return
+    }
+    // Let the heart register the like before the match dialog takes over.
+    window.clearTimeout(matchRevealTimer.current)
+    matchRevealTimer.current = window.setTimeout(() => setMatchReveal({ creator, tutorial }), 240)
+  }
+
   async function handleLike(entry: ReelEntry) {
+    const tutorial = walkthrough !== 'done' || matchFixture
     if (mode === 'preview') {
       toggleLike(entry.creator.id)
+      if (!likedIds.includes(entry.creator.id)) finishWalkthrough()
       setLikeNotice('Preview only — no like was sent. Matches and chat use fictional demo partners.')
       return
     }
     if (mode === 'demo') {
-      if (toggleLike(entry.creator.id).matched) setMatchedCreator(entry.creator)
+      const result = toggleLike(entry.creator.id)
+      if (!likedIds.includes(entry.creator.id)) finishWalkthrough()
+      if (result.matched) revealMatch(entry.creator, tutorial)
       return
     }
 
     const target = entry.memberId
-    if (!target || entry.liked || likedIds.includes(target) || likeInFlight.current) return
-    likeInFlight.current = true
-    setPendingLike(target)
+    if (!target || entry.liked || likedIds.includes(target) || likesInFlight.current.has(target)) return
+    likesInFlight.current.add(target)
+    setPendingLikes(current => [...current, target])
     setLikeNotice('')
     try {
       const matched = await likeMember(target)
       if (!mounted.current) return
-      if (matched) setMatchedCreator(entry.creator)
-      const excluded = page.entries.slice(0, newestSeen.current + 1).slice(-100).map((entry) => entry.postId)
-      await fetchPage(0, excluded, true)
+      finishWalkthrough()
+      if (matched) revealMatch(entry.creator, tutorial)
+      window.clearTimeout(rerankTimer.current)
+      rerankTimer.current = window.setTimeout(() => {
+        const latest = feedSnapshots.get(feedKey)?.page ?? page
+        const excluded = latest.entries.slice(0, newestSeen.current + 1).slice(-100).map(item => item.postId)
+        void fetchPage(0, excluded, true)
+      }, 160)
     } catch {
       if (mounted.current) setLikeNotice('Could not send your like. Try again.')
     } finally {
-      likeInFlight.current = false
-      if (mounted.current) setPendingLike(null)
+      likesInFlight.current.delete(target)
+      if (mounted.current) setPendingLikes(current => current.filter(id => id !== target))
     }
   }
 
@@ -577,6 +659,19 @@ function FeedContent({ mode, preview, feedKey }: { mode: FeedMode; preview?: Pub
     if (video) video.muted = !muted
     setMuted(!muted)
   }
+
+  function canLikeEntry(entry: ReelEntry) {
+    return mode === 'demo' || mode === 'preview' || (mode === 'member' && Boolean(entry.memberId))
+  }
+
+  const activeEntry = entries[activeIndex]
+  const hasNext = activeIndex + 1 < entries.length
+  const guideLike = activeEntry && canLikeEntry(activeEntry) &&
+    !activeEntry.liked && !likedIds.includes(activeEntry.creator.id)
+  const likeStyle = activeEntry?.reel.videoUrl ? 'double-tap' : 'heart'
+  const walkthroughStep = walkthrough === 'done' || !activeEntry || details || matchedCreator ? undefined
+    : hasNext && walkthrough === 'swipe' ? 'swipe'
+    : guideLike ? likeStyle : undefined
 
   return (
     <main className="feed-stage" aria-label="Feed">
@@ -632,14 +727,16 @@ function FeedContent({ mode, preview, feedKey }: { mode: FeedMode; preview?: Pub
             key={entry.reel.id}
             {...entry}
             active={index === activeIndex}
-            nearby={Math.abs(index - activeIndex) <= 1 || (showTutorial && index < 3)}
+            nearby={index === activeIndex || (!suspended && playingReel === activeEntry?.reel.id && index === activeIndex + 1)}
             warming={false}
+            onPlaying={setPlayingReel}
             muted={muted}
             setMuted={setMuted}
-            suspended={suspended || !!details}
-            liked={Boolean(entry.liked || likedIds.includes(entry.creator.id))}
-            likeEnabled={mode === 'demo' || mode === 'preview' || (mode === 'member' && Boolean(entry.memberId))}
-            likeDisabled={mode === 'member' && (Boolean(pendingLike) || Boolean(entry.liked || likedIds.includes(entry.creator.id)))}
+            suspended={suspended || !!details || !!matchedCreator}
+            liked={Boolean(entry.liked || likedIds.includes(entry.creator.id) || pendingLikes.includes(entry.creator.id))}
+            likeEnabled={canLikeEntry(entry)}
+            likeGuide={index === activeIndex && walkthroughStep === likeStyle ? likeStyle : undefined}
+            likeDisabled={mode === 'member' && (pendingLikes.includes(entry.creator.id) || Boolean(entry.liked || likedIds.includes(entry.creator.id)))}
             onDetails={(view) => setDetails({ ...entry, view })}
             onSwipe={scrollToNeighbor}
             onLike={() => void handleLike(entry)}
@@ -656,30 +753,39 @@ function FeedContent({ mode, preview, feedKey }: { mode: FeedMode; preview?: Pub
         <div className={entries.length ? 'feed-match-notice' : 'feed-live-preview'} role="status">
           <p>{likeNotice || page.notice || 'No posts to show yet.'}</p>
           {page.notice && (
-            <button className="feed-live-action" type="button" onClick={() => void fetchPage(page.offset, page.excluded)}>
+            <button className="feed-live-action" type="button" onClick={() => {
+              const retry = retryPage.current
+              if (retry) void fetchPage(retry.offset, retry.excluded, retry.refresh)
+            }}>
               Retry
             </button>
           )}
         </div>
       )}
       <AnimatePresence>
-        {matchedCreator && (
+        {matchReveal && (
           <MatchRevealOverlay
-            partnerHandle={matchedCreator.handle}
-            partnerName={matchedCreator.name}
-            partnerAvatar={matchedCreator.avatar}
+            partnerHandle={matchReveal.creator.handle}
+            partnerName={matchReveal.creator.name}
+            partnerAvatar={matchReveal.creator.avatar}
             selfHandle={selfProfile?.handle}
             selfAvatar={selfProfile?.avatar}
-            onDismiss={() => setMatchedCreator(null)}
+            tutorial={matchReveal.tutorial}
+            partnerId={matchReveal.creator.id}
+            onDismiss={dismissMatchReveal}
           />
         )}
       </AnimatePresence>
-      {showTutorial && (
-        <FeedTutorial canLike={mode === 'member' || mode === 'demo'} onDone={() => {
-          completeFeedTutorial(feedKey)
-          setShowTutorial(false)
-          requestAnimationFrame(() => scrollerRef.current?.focus({ preventScroll: true }))
-        }} />
+      {walkthroughStep && (
+        <FeedWalkthrough
+          key={`${activeEntry.reel.id}:${walkthroughStep}`}
+          step={walkthroughStep}
+          onNext={() => scrollToNeighbor(1)}
+          onDone={() => {
+            finishWalkthrough()
+            scrollerRef.current?.focus({ preventScroll: true })
+          }}
+        />
       )}
       <ReelDialog details={details} onClose={() => setDetails(null)} />
     </main>

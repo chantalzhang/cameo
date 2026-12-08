@@ -34,7 +34,7 @@ export default defineConfig(({ mode }) => {
           ],
         },
         workbox: {
-          globPatterns: ['**/*.{js,css,html,woff2,png,jpg,webmanifest}'],
+          globPatterns: ['**/*.{js,css,html,woff2,webmanifest}', 'icons/*.png', 'design/loft.jpg'],
           navigateFallback: '/index.html',
           navigateFallbackDenylist: [/^\/(?:auth|fastapi)(?:\/|$)/],
         },

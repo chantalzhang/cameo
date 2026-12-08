@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { useLocation, useNavigate } from 'react-router-dom'
-import { footerPreviewSearch } from '../components/footerPreview'
 import { PlatformIcon } from '../components/PlatformIcon'
 import { feedVideos } from '../data/mock'
 import type { Platform, PublicProfilePreview } from '../data/types'
@@ -9,24 +8,14 @@ import { useCameoStore } from '../state/useCameoStore'
 import { loadPublicProfile } from '../services/publicProfileApi'
 import { memberApi, type CatalogItem } from '../services/memberApi'
 
-const buttonStyles = [
-  { value: 'liquid-glass', label: 'Liquid glass rows' },
-  { value: 'cards', label: 'Soft corners' },
-  { value: 'glass', label: 'Smoked glass' },
-  { value: 'rules', label: 'Editorial rows' },
-  { value: 'tiles', label: 'Side-by-side tiles' },
-  { value: 'outline', label: 'Outline pills' },
-]
-
 type AuthPanel = 'none' | 'signup' | 'login' | 'reset' | 'update_password' | 'preview'
 
-export default function Login({ compareButtons = false }: { compareButtons?: boolean }) {
+export default function Login({ demoSignIn = false }: { demoSignIn?: boolean }) {
   const connect = useCameoStore(state => state.connectPlatform)
   const location = useLocation()
   const navigate = useNavigate()
   const entering = useRef(false)
   const authInFlight = useRef(false)
-  const [buttonStyle, setButtonStyle] = useState('rules')
   const [panel, setPanel] = useState<AuthPanel>('none')
 
   // Email + password + pasted handle state
@@ -184,7 +173,7 @@ export default function Login({ compareButtons = false }: { compareButtons?: boo
     const next: unknown = location.state?.next
     connect(targetPlatform)
     const destination = typeof next === 'string' && /^\/(feed|cameos|settings)(\/|$)/.test(next) ? next : '/feed'
-    navigate(`${destination}${footerPreviewSearch}`, { replace: true, viewTransition: true })
+    navigate(destination, { replace: true, viewTransition: true })
   }
 
   const cinemaEase = [0.22, 1, 0.36, 1] as const
@@ -244,19 +233,12 @@ export default function Login({ compareButtons = false }: { compareButtons?: boo
       <motion.main
         className="loft__dock flex flex-col gap-2"
         aria-label="Sign in"
-        data-button-style={compareButtons ? buttonStyle : 'rules'}
         initial={reduceMotion ? false : { opacity: 0, y: 12 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.55, delay: 0.38, ease: cinemaEase }}
       >
-        {compareButtons ? (
+        {demoSignIn ? (
           <>
-            <label className="loft__style-picker">
-              <span>Button style</span>
-              <select value={buttonStyle} onChange={(event) => setButtonStyle(event.target.value)}>
-                {buttonStyles.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
-              </select>
-            </label>
             <span id="preview-signin" className="sr-only">Opens a local demo session without connecting a social account.</span>
             <div className="loft__button-pair">
               <motion.button whileTap={{ scale: 0.98 }} className="loft__button loft__button--tiktok" type="button" aria-describedby="preview-signin" onClick={() => enterPreview('tiktok')}>

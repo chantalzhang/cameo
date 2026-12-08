@@ -26,7 +26,7 @@ interface CameoState {
   loadLiveMatches: () => Promise<void>
   likeMember: (memberId: string) => Promise<boolean>
   loadLiveMessages: (matchId: string) => Promise<void>
-  sendLiveMessage: (matchId: string, text: string) => Promise<void>
+  sendLiveMessage: (matchId: string, text: string) => Promise<number>
   markLiveTrailerWatched: (matchId: string) => void
   connectedPlatforms: Platform[]
   setPlatformConnected: (platform: Platform, connected: boolean) => void
@@ -255,6 +255,7 @@ export function createCameoStore(trailers: TrailerService) {
           updateThread(matchId, (thread) => ({ ...thread, messages: mergeMessages(thread.messages, [message]) }))
           void get().loadLiveMessages(matchId)
         }
+        return message.id
       },
 
       markLiveTrailerWatched(matchId) {

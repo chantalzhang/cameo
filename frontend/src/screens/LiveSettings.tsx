@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { clearTutorialSelfCache } from '../components/FeedTutorial'
 import { PlatformIcon } from '../components/PlatformIcon'
 import './feed.css'
 import type { Platform } from '../data/types'
@@ -79,7 +78,6 @@ export default function LiveSettings() {
     try {
       await memberApi.logout()
       cachedProfile = null
-      clearTutorialSelfCache()
       clearLiveSession()
       await navigate('/login', { replace: true })
     } catch {

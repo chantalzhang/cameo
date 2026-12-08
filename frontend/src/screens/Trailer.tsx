@@ -1,9 +1,10 @@
-import { Clapperboard, X } from 'lucide-react'
+import { ChevronDown, Clapperboard, X } from 'lucide-react'
 import { animate, motion, useMotionValue, useReducedMotion } from 'motion/react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, Navigate, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { getCreator } from '../data/mock'
 import { useCameoStore, useLiveMatches } from '../state/useCameoStore'
+import { completeHint, shouldShowHint, useMemberTutorialScope } from '../state/tutorialProgress'
 import './cameos.css'
 
 function formatTime(seconds: number) {
@@ -37,6 +38,8 @@ export default function Trailer() {
   const [duration, setDuration] = useState(0)
   const [playbackError, setPlaybackError] = useState(false)
   const reducedMotion = useReducedMotion()
+  const tutorialScope = useMemberTutorialScope()
+  const [showSwipeHint, setShowSwipeHint] = useState(false)
   const creator = cameo && getCreator(cameo.creatorId)
 
   const messagesPath = `/cameos/${cameoId}/messages`
@@ -46,6 +49,7 @@ export default function Trailer() {
     if (closing.current) return
     closing.current = true
     video.current?.pause()
+    completeHint(tutorialScope, 'trailer-swipe')
     if (reducedMotion) {
       await animate(opacity, 0, { duration: 0.12 })
     } else {
@@ -55,7 +59,7 @@ export default function Trailer() {
       ])
     }
     if (screen.current) void navigate(closePath, { replace: true })
-  }, [closePath, navigate, opacity, reducedMotion, y])
+  }, [closePath, navigate, opacity, reducedMotion, tutorialScope, y])
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
@@ -76,7 +80,8 @@ export default function Trailer() {
   const creatorId = live ? match?.partner.memberId : creator?.id
   const handle = live ? match?.partner.handle : creator?.handle
   const title = live ? 'CAMEO Remix' : concept?.title
-  const poster = live ? liveTrailer?.posterUrl : concept?.poster
+  const poster = live ? liveTrailer?.posterUrl ?? match?.partner.avatarUrl : concept?.poster ?? creator?.avatar
+  const [frameSource, setFrameSource] = useState<string>()
 
   useEffect(() => {
     const player = video.current
@@ -93,6 +98,21 @@ export default function Trailer() {
       player.pause()
     }
   }, [videoUrl])
+
+  const hasTrailerScreen = live ? Boolean(match) : Boolean(cameo && creator && concept && trailer)
+  useEffect(() => {
+    if (videoUrl) completeHint(tutorialScope, 'remix')
+  }, [tutorialScope, videoUrl])
+
+  useEffect(() => {
+    if (!hasTrailerScreen || !shouldShowHint(tutorialScope, 'trailer-swipe')) return
+    setShowSwipeHint(true)
+    const timer = window.setTimeout(() => {
+      setShowSwipeHint(false)
+      completeHint(tutorialScope, 'trailer-swipe')
+    }, 5200)
+    return () => window.clearTimeout(timer)
+  }, [hasTrailerScreen, location.key, tutorialScope])
 
   if (live && !match && matchesStatus !== 'ready') {
     return (
@@ -162,33 +182,41 @@ export default function Trailer() {
         }
       }}
     >
-      {canPlay ? (
-        <video
-          ref={video}
-          className="trailer-media" style={{ viewTransitionName: `cameo-creator-${creatorId}` }}
-          src={videoUrl}
-          poster={poster}
-          preload="metadata"
-          playsInline
-          aria-label={title}
-          onLoadedMetadata={(event) => {
-            const value = event.currentTarget.duration
-            if (Number.isFinite(value)) setDuration(value)
-          }}
-          onTimeUpdate={(event) => setTime(event.currentTarget.currentTime)}
-          onPlay={() => setPlaying(true)}
-          onPlaying={() => {
-            if (!cameoId) return
-            if (live) markLiveTrailerWatched(cameoId)
-            else markTrailerWatched(cameoId)
-          }}
-          onPause={() => setPlaying(false)}
-          onEnded={() => setPlaying(false)}
-          onError={() => setPlaybackError(true)}
-        />
-      ) : poster && (
-        <img className="trailer-media" style={{ viewTransitionName: `cameo-creator-${creatorId}` }} src={poster} alt="" />
-      )}
+      <div className="trailer-media" style={{ viewTransitionName: `cameo-creator-${creatorId}` }}>
+        {canPlay && (
+          <video
+            ref={video}
+            className="trailer-video"
+            src={videoUrl}
+            poster={poster}
+            preload="metadata"
+            playsInline
+            aria-label={title}
+            onLoadedMetadata={(event) => {
+              const value = event.currentTarget.duration
+              if (Number.isFinite(value)) setDuration(value)
+            }}
+            onTimeUpdate={(event) => setTime(event.currentTarget.currentTime)}
+            onPlay={() => setPlaying(true)}
+            onPlaying={(event) => {
+              const player = event.currentTarget
+              const showFrame = () => {
+                if (player.isConnected) setFrameSource(videoUrl)
+              }
+              if (player.requestVideoFrameCallback) player.requestVideoFrameCallback(showFrame)
+              else showFrame()
+              if (!cameoId) return
+              if (live) markLiveTrailerWatched(cameoId)
+              else markTrailerWatched(cameoId)
+            }}
+            onPause={() => setPlaying(false)}
+            onEnded={() => setPlaying(false)}
+            onError={() => setPlaybackError(true)}
+          />
+        )}
+        {poster && <img className="trailer-video video-cover"
+          data-frame-ready={Boolean(videoUrl && frameSource === videoUrl)} src={poster} alt="" />}
+      </div>
       <div className="trailer-gradient" aria-hidden="true" />
 
       {canPlay && (
@@ -239,6 +267,14 @@ export default function Trailer() {
 
         </div>
       </header>
+
+      {showSwipeHint && (
+        <motion.p className="trailer-swipe-hint" role="status"
+          initial={{ opacity: 0, y: reducedMotion ? 0 : -5 }} animate={{ opacity: 1, y: 0 }}>
+          <ChevronDown size={16} aria-hidden="true" />
+          Swipe down to close
+        </motion.p>
+      )}
 
       <footer className="trailer-footer">
         {playbackError && <p role="alert">The trailer could not play. Tap to try again.</p>}

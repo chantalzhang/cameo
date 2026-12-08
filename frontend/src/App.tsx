@@ -1,7 +1,7 @@
+import AnimationTestMenu, { animationTestBuild } from './components/AnimationTestMenu'
 import { hasAnyMatchBadge, subscribeMatchReadState } from './state/matchReadState'
 import { Settings as SettingsIcon } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { footerOptions, footerPreviewSearch } from './components/footerPreview'
 import { FeedTabIcon, MatchesTabIcon } from './components/TabIcons'
 import { MotionConfig } from 'motion/react'
 import { createBrowserRouter, createRoutesFromElements, Navigate, NavLink, Outlet, redirect, Route, RouterProvider, useLocation, useViewTransitionState } from 'react-router-dom'
@@ -18,12 +18,10 @@ function SessionGate() {
   const session = useCameoStore(state => state.session)
   const location = useLocation()
   if (!session) {
-    return <Navigate to={`/login${footerPreviewSearch}`} state={{ next: location.pathname }} replace />
+    return <Navigate to="/login" state={{ next: location.pathname }} replace />
   }
   return <Outlet />
 }
-
-let lastPreviewFooter = 'inline'
 
 function Tabs({ publicFeed = false }: { publicFeed?: boolean }) {
   const location = useLocation()
@@ -33,46 +31,31 @@ function Tabs({ publicFeed = false }: { publicFeed?: boolean }) {
   const [, setBadgeTick] = useState(0)
   useEffect(() => subscribeMatchReadState(() => setBadgeTick((t) => t + 1)), [])
   const hasUnread = !publicFeed && Boolean(selfMemberId) && hasAnyMatchBadge(liveMatches, selfMemberId)
-  const [footer, setFooter] = useState(lastPreviewFooter)
 
   return (
-    <div className="absolute inset-0" data-footer={footerPreviewSearch ? footer : 'inline'}>
-      {footerPreviewSearch && (
-        <label className="footer-style-picker">
-          <span>Footer style</span>
-          <select
-            value={footer}
-            onChange={(event) => {
-              lastPreviewFooter = event.target.value
-              setFooter(lastPreviewFooter)
-            }}
-          >
-            {footerOptions.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
-          </select>
-        </label>
-      )}
+    <div className="absolute inset-0">
       <div className={isFeed ? 'absolute inset-0' : 'absolute inset-x-0 top-0 bottom-[var(--cameo-nav-height)]'}>
         <Outlet />
       </div>
       <nav aria-label="Primary" className="cameo-nav absolute inset-x-0 bottom-0 z-20 grid grid-cols-3">
         <NavLink
-          to={`${publicFeed ? '/discover' : '/feed'}${footerPreviewSearch}`}
-          className="cameo-nav__tab"
+          to={publicFeed ? '/discover' : '/feed'}
+          className="cameo-nav__tab active:opacity-70"
           end
           onClick={() => {
             if (isFeed) window.dispatchEvent(new CustomEvent('cameo:refresh-feed'))
           }}
         >
-          <span className="cameo-nav__icon" key={footer}><FeedTabIcon /></span>
-          <span className="cameo-nav__label">Feed</span>
+          <span className="cameo-nav__icon"><FeedTabIcon /></span>
+          <span className="sr-only">Feed</span>
         </NavLink>
-        <NavLink to={`${publicFeed ? '/login' : '/cameos'}${footerPreviewSearch}`} className="cameo-nav__tab" end>
-          <span className="cameo-nav__icon relative" key={footer}><MatchesTabIcon />{hasUnread && <span className="absolute -top-0.5 -right-1 h-2 w-2 rounded-full bg-white shadow-[0_0_6px_rgba(255,255,255,0.85)]" aria-label="New activity" />}</span>
-          <span className="cameo-nav__label">Matches</span>
+        <NavLink to={publicFeed ? '/login' : '/cameos'} className="cameo-nav__tab active:opacity-70" end>
+          <span className="cameo-nav__icon relative"><MatchesTabIcon />{hasUnread && <span className="absolute -top-0.5 -right-1 h-2 w-2 rounded-full bg-white shadow-[0_0_6px_rgba(255,255,255,0.85)]" aria-label="New activity" />}</span>
+          <span className="sr-only">Matches</span>
         </NavLink>
-        <NavLink to={`${publicFeed ? '/login' : '/settings'}${footerPreviewSearch}`} className="cameo-nav__tab" end>
-          <span className="cameo-nav__icon" key={footer}><SettingsIcon className="tab-settings-icon" size={20} strokeWidth={1.7} aria-hidden="true" /></span>
-          <span className="cameo-nav__label">Settings</span>
+        <NavLink to={publicFeed ? '/login' : '/settings'} className="cameo-nav__tab active:opacity-70" end>
+          <span className="cameo-nav__icon"><SettingsIcon className="tab-settings-icon" size={20} strokeWidth={1.7} aria-hidden="true" /></span>
+          <span className="sr-only">Settings</span>
         </NavLink>
       </nav>
     </div>
@@ -85,7 +68,9 @@ function AppRoutes() {
   const reconcile = useCameoStore(state => state.reconcileDemo)
   const nextUpdate = useCameoStore(selectNextDemoUpdateAt)
   const shell = useRef<HTMLDivElement>(null)
-  const signingIn = useViewTransitionState('/login')
+  const loginTransition = useViewTransitionState('/login')
+  const previewLoginTransition = useViewTransitionState('/login-preview')
+  const signingIn = loginTransition || (animationTestBuild && previewLoginTransition)
   const location = useLocation()
   const isConversation = /^\/cameos\/[^/]+\/messages\/?$/.test(location.pathname)
 
@@ -124,6 +109,7 @@ function AppRoutes() {
 
   return (
     <div ref={shell} className={`cameo-shell relative isolate mx-auto w-full overflow-hidden${signingIn ? " cameo-shell--signing-in" : ""}`}>
+      {animationTestBuild && <AnimationTestMenu />}
       {preview && (
         <aside className="absolute inset-x-0 top-0 z-50 flex h-14 items-center justify-between gap-2 bg-amber-100 px-4 text-xs text-black">
           <span><strong>Previewing @{preview.username}</strong><br />
@@ -148,33 +134,47 @@ if (reloadedDemo) {
   useCameoStore.setState({ session: null })
 }
 
-const sessionReady = selectPublicPreview(useCameoStore.getState()) ? Promise.resolve() : memberApi.currentMember(AbortSignal.timeout(5000))
+const sessionReady = animationTestBuild || selectPublicPreview(useCameoStore.getState()) ? Promise.resolve(true) : memberApi.currentMember(AbortSignal.timeout(5000))
   .then((member) => {
     if (member?.id) useCameoStore.getState().setLiveSession(member.id)
     else if (useCameoStore.getState().session?.kind === 'live') useCameoStore.getState().clearLiveSession()
   })
-  .catch(() => {
-    if (useCameoStore.getState().session?.kind === 'live') useCameoStore.getState().clearLiveSession()
-  })
+  .then(() => true, () => false)
+
+async function checkSession() {
+  if (!await sessionReady) throw new Error('Could not check your connection.')
+}
+
+function LaunchScreen({ failed = false }: { failed?: boolean }) {
+  return (
+    <main className="cameo-shell mx-auto grid place-content-center gap-4 text-center">
+      <span className="cameo-wordmark">cameo.</span>
+      {failed && <>
+        <p role="alert">Could not connect to CAMEO.</p>
+        <button type="button" className="underline" onClick={() => window.location.reload()}>Try again</button>
+      </>}
+    </main>
+  )
+}
 
 async function loginDestination() {
-  await sessionReady
-  return useCameoStore.getState().session ? redirect(`/feed${footerPreviewSearch}`) : null
+  await checkSession()
+  return useCameoStore.getState().session ? redirect('/feed') : null
 }
 
 async function requireSession() {
-  await sessionReady
+  await checkSession()
   if (reloadedDemo && !useCameoStore.getState().session) {
-    return redirect(`/login${footerPreviewSearch}`)
+    return redirect('/login')
   }
   return null
 }
 
 const router = createBrowserRouter(createRoutesFromElements(
-  <Route element={<AppRoutes />}>
-    <Route index loader={async () => (await loginDestination()) ?? redirect(`/login${footerPreviewSearch}`)} />
-    <Route path="footer-preview" loader={() => redirect("/?footer=preview")} />
-    <Route path="login-preview" element={<Login compareButtons />} />
+  <Route element={<AppRoutes />} hydrateFallbackElement={<LaunchScreen />} errorElement={<LaunchScreen failed />}>
+    <Route index loader={async () => animationTestBuild ? redirect('/login-preview') : (await loginDestination()) ?? redirect('/login')} />
+    <Route path="footer-preview" loader={() => redirect("/")} />
+    <Route path="login-preview" element={<Login demoSignIn />} />
     <Route path="login" loader={loginDestination} element={<Login />} />
     <Route element={<Tabs publicFeed />}>
       <Route path="discover" loader={async () => { await sessionReady; return null }} element={<Feed publicFeed />} />

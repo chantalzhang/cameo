@@ -8,9 +8,11 @@ interface LiveMatchAvatarProps {
   match: LiveMatch
   from: string
   inConversation?: boolean
+  tutorialTarget?: boolean
+  revealRing?: boolean
 }
 
-export default function LiveMatchAvatar({ match, from, inConversation }: LiveMatchAvatarProps) {
+export default function LiveMatchAvatar({ match, from, inConversation, tutorialTarget, revealRing }: LiveMatchAvatarProps) {
   const [failedUrl, setFailedUrl] = useState<string>()
   const { avatarUrl } = match.partner
   const watched = useCameoStore((state) => state.liveWatchedTrailers.includes(match.id))
@@ -21,7 +23,8 @@ export default function LiveMatchAvatar({ match, from, inConversation }: LiveMat
     <Link viewTransition
       to={`/cameos/${match.id}/trailer`}
       state={{ from }}
-      className={`cameos-avatar-link${unwatched ? ' cameos-avatar-montage' : ''}`}
+      className={`cameos-avatar-link${unwatched ? ' cameos-avatar-montage' : ''}${unwatched && revealRing ? ' cameos-avatar-montage--new' : ''}`}
+      aria-describedby={tutorialTarget ? 'remix-tutorial-action' : undefined}
       aria-label={`Open ${unwatched ? 'unwatched ' : ''}trailer for ${match.partner.handle}`}
     >
       <div className={`cameos-avatar place-content-center ${inConversation ? 'conversation-avatar' : ''}`}
