@@ -1,6 +1,7 @@
 import unittest
 
-from backend.feed_ranking import MEMBER_FEED, _clip_match, _embed_text, _follower_penalty, rank_member_feed
+from backend.feed_ranking import (MEMBER_FEED, _clip_match, _embed_text, _follower_penalty, _place_boost,
+                                  rank_member_feed)
 
 
 TORONTO = (43.6532, -79.3832)
@@ -139,6 +140,45 @@ class ClipScoreTests(unittest.TestCase):
         mismatched = post("mismatched", "tech", caption="", embedding=[1.0] * 8)
         self.assertEqual(_clip_match(viewer, _embed_text("tech"), mismatched),
                          _clip_match(None, _embed_text("tech"), post("blank", "tech")))
+
+
+class ContentMatchTests(unittest.TestCase):
+    def pool(self):
+        crowd = [post(f"crowd{n}", "lifestyle", coords=TORONTO, embedding=[0.0, 1.0, 0.0, 0.0]) for n in range(20)]
+        return crowd + [
+            post("close_untagged", "chef", coords=TORONTO, embedding=[1.0, 0.0, 0.0, 0.0]),
+            post("close_tagged", "startup_builder", complementary=True, coords=TORONTO,
+                 embedding=[0.7, 0.7, 0.0, 0.0]),
+            post("far_tagged", "startup_builder", complementary=True, coords=TORONTO, embedding=[0.0, 0.0, 1.0, 0.0]),
+        ]
+
+    def test_close_catalog_gets_in_untagged_and_far_tagged_catalog_is_dropped(self):
+        rows = rank(self.pool(), viewer={"latitude": TORONTO[0], "longitude": TORONTO[1],
+                                         "embedding": [1.0, 0.0, 0.0, 0.0]})
+        self.assertEqual({row["id"] for row in rows}, {"close_untagged", "close_tagged"})
+        self.assertTrue(all(set(row) == PUBLIC_KEYS for row in rows))
+
+    def test_viewer_without_stored_vectors_keeps_the_tag_gate(self):
+        rows = rank(self.pool(), viewer={"latitude": TORONTO[0], "longitude": TORONTO[1]})
+        self.assertEqual({row["id"] for row in rows}, {"close_tagged", "far_tagged"})
+
+    def test_small_pool_is_reordered_but_not_gated_by_content(self):
+        pool = self.pool()[18:]
+        rows = rank(pool, viewer={"latitude": TORONTO[0], "longitude": TORONTO[1], "embedding": [1.0, 0.0, 0.0, 0.0]})
+        self.assertEqual([row["id"] for row in rows], ["close_tagged", "far_tagged"])
+
+
+class PlaceBoostTests(unittest.TestCase):
+    def test_catalog_coordinates_only_say_same_city(self):
+        row = post("catalog", "chef", coords=TORONTO)
+        self.assertEqual(_place_boost(None, TORONTO, row), 0.20)
+        self.assertEqual(_place_boost(TORONTO, TORONTO, row), 0.20)
+        self.assertEqual(_place_boost(None, TORONTO, post("far", "chef", coords=MONTREAL)), 0.0)
+
+    def test_two_member_pins_keep_the_fine_distance_bands(self):
+        row = post("member", "chef", coords=MISSISSAUGA)
+        row["candidate_lat"], row["candidate_lon"] = TORONTO
+        self.assertEqual(_place_boost(TORONTO, TORONTO, row), 0.90)
 
 
 class FollowerPenaltyTests(unittest.TestCase):

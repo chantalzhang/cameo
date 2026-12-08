@@ -12,6 +12,9 @@ Combines:
    - 15% artistic / vibe compatibility (styles + semantic cosine similarity + clip cosine)
    - 10% bounded reciprocal exposure (<= 0.05) + freshness
 4. MMR diversity reranking with ~15% exploratory slots and TikTok/Instagram interleaving.
+5. For a metro viewer with stored vectors, a content match between what the viewer posts and each
+   candidate's catalog. It is measured against the metro pool, so it can admit a close untagged
+   person and drop a tagged one whose catalog is further away than average.
 """
 
 from __future__ import annotations
@@ -125,7 +128,7 @@ MEMBER_FEED = """
                p.hashtags, p.mentions, p.tagged_users, p.coauthors,
                p.published_at, p.duration_seconds, p.transcript,
                p.inline_playable,
-               p.embedding as post_embedding,
+               p.embedding[1:256] as post_embedding,
                candidate.id as candidate_member_id,
                candidate.latitude as candidate_lat,
                candidate.longitude as candidate_lon,
@@ -185,7 +188,7 @@ MEMBER_FEED = """
            c.longitude as creator_lon,
            c.follower_count as creator_followers,
            c.location_label,
-           c.embedding as creator_embedding,
+           c.embedding[1:256] as creator_embedding,
            prim.primary_role,
            json_build_object(
                'username', c.username, 'name', c.name, 'profile_url', c.profile_url,
@@ -377,6 +380,22 @@ _GTA_LABEL = re.compile(r"\b(?:" + "|".join(re.escape(name) for name in _GTA_NAM
 _CLIP_WEIGHT = 1.0
 _CLIP_NEUTRAL = 0.25
 
+# Stored vectors are read as a 256-value prefix (the slices in the SQL above). The offline
+# text-embedding-3 models keep their meaning when truncated, and the full 1536 values
+# tripled the query time.
+# Content match = how close a candidate's catalog is to what the viewer posts. The clip
+# on screen carries _MATCH_CLIP of it and the person's whole catalog carries the rest.
+_MATCH_CLIP = 0.3
+_MATCH_WEIGHT = 0.25
+# Measured in standard deviations above the metro average. A tagged complement or peer
+# must be at least average; an untagged person needs a clearly close catalog.
+_MATCH_FLOOR = 0.0
+_MATCH_DOOR = 1.0
+_MATCH_MIN_POOL = 20
+_PEER_BOOST_METRO = 0.17
+# Catalog coordinates are a city centre, so they can say "same city" and no more.
+_CITY_BOOST = 0.20
+
 
 def _gta_label(label: str | None) -> bool:
     return bool(label and _GTA_LABEL.search(label))
@@ -416,12 +435,80 @@ def _clip_match(viewer_stored: list[float] | None, viewer_hash: list[float], row
     return _CLIP_NEUTRAL if unit is None else max(0.0, 2.0 * unit - 1.0)
 
 
-def _candidate_place(row: dict) -> tuple[tuple[float, float] | None, str]:
-    coords = _coord_pair(row.get("creator_lat"), row.get("creator_lon")) or _coord_pair(
-        row.get("candidate_lat"), row.get("candidate_lon")
-    )
-    label = (row.get("location_label") or "").strip() or (row.get("candidate_location_label") or "").strip()
-    return coords, label
+def _unit(vec: list[float] | None) -> list[float] | None:
+    if not vec:
+        return None
+    norm = math.sqrt(sum(v * v for v in vec))
+    return [v / norm for v in vec] if norm > 1e-12 else None
+
+
+def _content_vector(profile_vec: list[float] | None, clip_vecs: list[list[float]]) -> list[float] | None:
+    """One vector for a person: their profile text and the average of their clips, equally weighted."""
+    parts = []
+    profile_unit = _unit(profile_vec)
+    if profile_unit is not None:
+        parts.append(profile_unit)
+    clips = [clip for clip in clip_vecs if clip is not None and (not parts or len(clip) == len(parts[0]))]
+    clips = [clip for clip in clips if len(clip) == len(clips[0])]
+    if clips:
+        parts.append(_unit([sum(values) / len(clips) for values in zip(*clips)]))
+    parts = [part for part in parts if part is not None]
+    if not parts:
+        return None
+    return _unit([sum(values) / len(parts) for values in zip(*parts)])
+
+
+def _dot(a: list[float], b: list[float]) -> float:
+    return sum(x * y for x, y in zip(a, b))
+
+
+def _place_boost(viewer_pin, viewer_coords, row: dict) -> float:
+    candidate_pin = _coord_pair(row.get("candidate_lat"), row.get("candidate_lon"))
+    if viewer_pin and candidate_pin:
+        return _proximity_boost(*viewer_pin, *candidate_pin)
+    candidate = candidate_pin or _coord_pair(row.get("creator_lat"), row.get("creator_lon"))
+    if not viewer_coords or not candidate:
+        return 0.0
+    return min(_CITY_BOOST, _proximity_boost(*viewer_coords, *candidate))
+
+
+def _content_match(pool: list[dict], viewer_vec: list[float], viewer_handle: str, anchor) -> tuple[dict, bool]:
+    """Score every playable metro clip against the viewer's own content, relative to the metro pool."""
+    people: dict[str, dict] = {}
+    for row in pool:
+        handle = (row["creator"].get("username") or "").lower()
+        if (viewer_handle and handle == viewer_handle) or not _in_metro(row, anchor):
+            continue
+        person = people.setdefault(
+            handle, {"profile": _stored_vector(row.get("creator_embedding")), "clips": [], "shown": []}
+        )
+        clip = _unit(_stored_vector(row.get("post_embedding")))
+        if clip is not None and len(clip) != len(viewer_vec):
+            clip = None
+        if clip is not None:
+            person["clips"].append(clip)
+        if row.get("inline_playable") is True:
+            person["shown"].append((row["id"], clip))
+
+    raw: dict[str, float] = {}
+    best: list[float] = []
+    for person in people.values():
+        profile = person["profile"] if person["profile"] and len(person["profile"]) == len(viewer_vec) else None
+        person_vec = _content_vector(profile, person["clips"])
+        if person_vec is None or not person["shown"]:
+            continue
+        person_match = _dot(viewer_vec, person_vec)
+        for post_id, clip in person["shown"]:
+            clip_match = _dot(viewer_vec, clip) if clip is not None else person_match
+            raw[post_id] = _MATCH_CLIP * clip_match + (1.0 - _MATCH_CLIP) * person_match
+        best.append(max(raw[post_id] for post_id, _ in person["shown"]))
+    if len(best) < 2:
+        return {}, False
+    mean = sum(best) / len(best)
+    spread = math.sqrt(sum((value - mean) ** 2 for value in best) / len(best))
+    if spread < 1e-9:
+        return {}, False
+    return {post_id: (value - mean) / spread for post_id, value in raw.items()}, len(best) >= _MATCH_MIN_POOL
 
 
 def _in_metro(row: dict, anchor: tuple[float, float]) -> bool:
@@ -456,7 +543,7 @@ def rank_member_feed(connection, user_id, profile: dict, exclude: list[str], lim
             select m.latitude, m.longitude, m.location_label,
                    c.latitude as creator_lat, c.longitude as creator_lon,
                    c.location_label as creator_label,
-                   c.follower_count, c.username, c.embedding
+                   c.follower_count, c.username, c.embedding[1:256] as embedding
             from public.member_profiles m
             left join public.creators c on c.id = m.creator_id
             where m.id = %s
@@ -472,10 +559,12 @@ def rank_member_feed(connection, user_id, profile: dict, exclude: list[str], lim
             viewer_username = viewer_username or member["username"]
             viewer_embedding = _stored_vector(member["embedding"])
     viewer_primary = None
+    viewer_clips: list = []
     if viewer_username:
         creator = connection.execute(
             """
-            select latitude, longitude, follower_count, location_label, embedding, primary_role
+            select id, latitude, longitude, follower_count, location_label,
+                   embedding[1:256] as embedding, primary_role
             from public.creators where lower(username) = lower(%s)
             """,
             (viewer_username,),
@@ -487,11 +576,19 @@ def rank_member_feed(connection, user_id, profile: dict, exclude: list[str], lim
                 viewer_followers = creator["follower_count"]
             viewer_embedding = viewer_embedding or _stored_vector(creator["embedding"])
             viewer_primary = creator["primary_role"]
+            viewer_clips = [
+                _stored_vector(clip["embedding"])
+                for clip in connection.execute(
+                    "select embedding[1:256] as embedding from public.posts"
+                    " where creator_id = %s and embedding is not null",
+                    (creator["id"],),
+                ).fetchall()
+            ]
+    viewer_content = _content_vector(viewer_embedding, [_unit(clip) for clip in viewer_clips])
     # A catalog primary role opens the complement door. Extra tags on the same
     # person (a chef also marked startup) do not.
     complement_roles = [viewer_primary] if viewer_primary else list(profile.get("roles") or [])
     viewer_coords = member_coords or creator_coords
-    viewer_lat, viewer_lon = viewer_coords if viewer_coords else (None, None)
     viewer_label = (member_label or "").strip() or (creator_label or "").strip()
     coords_in_gta = viewer_coords is not None and (
         _haversine_km(viewer_coords[0], viewer_coords[1], *_DOWNTOWN_TORONTO) <= _GTA_RADIUS_KM
@@ -565,6 +662,10 @@ def rank_member_feed(connection, user_id, profile: dict, exclude: list[str], lim
 
     user_roles = set(profile.get("roles") or [])
     viewer_handle = (viewer_username or "").strip().lower()
+    match: dict = {}
+    match_gates = False
+    if viewer_in_gta and viewer_content is not None:
+        match, match_gates = _content_match(pool, viewer_content, viewer_handle, metro_anchor)
 
     # Score every candidate in the pool using our 5-component reciprocal model
     scored = []
@@ -572,15 +673,23 @@ def rank_member_feed(connection, user_id, profile: dict, exclude: list[str], lim
         creator_obj = row["creator"]
         primary = row.get("primary_role")
         same_role = bool(primary and primary in user_roles)
-        # GTA viewers only see playable local clips whose primary role complements or matches theirs;
-        # the page is left short rather than padded with unrelated creators.
-        if viewer_in_gta and (
-            (viewer_handle and (creator_obj.get("username") or "").lower() == viewer_handle)
-            or row.get("inline_playable") is not True
-            or not (row["complementary"] or same_role)
-            or not _in_metro(row, metro_anchor)
-        ):
-            continue
+        # GTA viewers only see playable local clips. A tagged complement or peer stays unless their
+        # catalog is further from the viewer's than the metro average; an untagged person gets in
+        # only when it is clearly close. The page is left short rather than padded.
+        closeness = match.get(row["id"])
+        if viewer_in_gta:
+            if (
+                (viewer_handle and (creator_obj.get("username") or "").lower() == viewer_handle)
+                or row.get("inline_playable") is not True
+                or not _in_metro(row, metro_anchor)
+            ):
+                continue
+            tagged = bool(row["complementary"] or same_role)
+            if match_gates and closeness is not None:
+                if closeness < _MATCH_DOOR and not (tagged and closeness >= _MATCH_FLOOR):
+                    continue
+            elif not tagged:
+                continue
         cand_text = " ".join(
             [
                 creator_obj.get("bio") or "",
@@ -594,7 +703,7 @@ def rank_member_feed(connection, user_id, profile: dict, exclude: list[str], lim
             ]
         )
         cand_vec = _embed_text(cand_text)
-        clip_sim = _clip_match(viewer_embedding, user_identity_vec, row)
+        clip_sim = _clip_match(viewer_content or viewer_embedding, user_identity_vec, row)
 
         # 1. Learned preference (30%)
         pref_sim = _cosine_unit(combined_pref, cand_vec)
@@ -618,12 +727,12 @@ def rank_member_feed(connection, user_id, profile: dict, exclude: list[str], lim
 
         # 5. Intro readiness (10%) + creator location + a soft audience-size penalty.
         readiness = 0.85 if creator_obj.get("member_id") else 0.65
-        place, _ = _candidate_place(row)
-        prox_boost = _proximity_boost(viewer_lat, viewer_lon, *(place or (None, None)))
+        prox_boost = _place_boost(member_coords, viewer_coords, row)
         recip_boost = 0.95 if row["reciprocal_boost"] else 0.0
         # Inside a metro page, someone who does the same craft leads. A complement
         # still wins when the clip itself is much closer than that peer's clip.
-        similar_boost = (0.17 if viewer_in_gta else 0.05) if same_role else 0.0
+        similar_boost = (_PEER_BOOST_METRO if viewer_in_gta else 0.05) if same_role else 0.0
+        match_boost = _MATCH_WEIGHT * max(-2.0, min(3.0, closeness)) if closeness is not None else 0.0
         size_penalty = _follower_penalty(viewer_followers, row.get("creator_followers"))
 
         base_score = (
@@ -633,7 +742,7 @@ def rank_member_feed(connection, user_id, profile: dict, exclude: list[str], lim
             + 0.15 * artistic_compat
             + 0.10 * readiness
         )
-        total_score = base_score + prox_boost + recip_boost + similar_boost - size_penalty
+        total_score = base_score + prox_boost + recip_boost + similar_boost + match_boost - size_penalty
 
         scored.append(
             {
@@ -666,14 +775,17 @@ def rank_member_feed(connection, user_id, profile: dict, exclude: list[str], lim
         groups.setdefault(key, []).append(item)
 
     ordered: list[dict] = []
+    wanted = offset + limit
     for key in sorted(groups.keys()):
+        if len(ordered) >= wanted:
+            break
         remaining = sorted(
             groups[key],
             key=lambda x: (x["score"], str(x["row"].get("published_at") or ""), x["row"]["id"]),
             reverse=True,
         )
         selected_group: list[dict] = []
-        while remaining:
+        while remaining and len(ordered) + len(selected_group) < wanted:
             step = len(selected_group)
             want_explore = (not viewer_in_gta) and step >= 3 and step % 5 == 4
             last_platform = selected_group[-1]["platform"] if selected_group else None
