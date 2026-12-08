@@ -8,7 +8,7 @@ export default function TikTokPlayer({ src, title, warming }: { src: string; tit
   const [ready, setReady] = useState(false)
   const [playing, setPlaying] = useState(false)
 
-  function send(type: 'mute' | 'play' | 'pause') {
+  function send(type: 'mute' | 'unMute' | 'play' | 'pause') {
     frame.current?.contentWindow?.postMessage({ 'x-tiktok-player': true, type }, origin)
   }
 
@@ -25,8 +25,13 @@ export default function TikTokPlayer({ src, title, warming }: { src: string; tit
 
   useEffect(() => {
     if (!ready) return
-    send('mute')
-    send(warming ? 'pause' : 'play')
+    if (warming) {
+      send('mute')
+      send('pause')
+    } else {
+      send('unMute')
+      send('play')
+    }
   }, [ready, warming])
 
   // The tutorial may load the iframe early, but playback starts only after dismissal.
@@ -41,7 +46,7 @@ export default function TikTokPlayer({ src, title, warming }: { src: string; tit
         aria-label={playing ? 'Pause TikTok video' : 'Play TikTok video'}
         onClick={() => {
           if (playing) send('pause')
-          else { send('mute'); send('play') }
+          else { send('unMute'); send('play') }
         }}>
         {playing ? <Pause size={16} aria-hidden="true" /> : <Play size={16} aria-hidden="true" />}
       </button>
