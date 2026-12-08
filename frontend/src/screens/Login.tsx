@@ -253,14 +253,6 @@ export default function Login({ demoSignIn = false }: { demoSignIn?: boolean }) 
           </>
         ) : (
           <>
-            <motion.a
-              whileTap={{ scale: 0.98 }}
-              href="/auth/tiktok/start"
-              className="loft__button loft__button--tiktok"
-            >
-              <PlatformIcon platform="tiktok" />
-              Sign in with TikTok
-            </motion.a>
             <div className="loft__button-pair">
               <motion.button
                 whileTap={{ scale: 0.98 }}
