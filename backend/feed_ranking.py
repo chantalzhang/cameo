@@ -7,9 +7,9 @@ Combines:
    captions, hashtags, transcripts, and roles/styles.
 3. Weighted 5-signal creator scoring:
    - 30% learned preference (recency-weighted EMA from member_likes)
-   - 25% reciprocal complementarity (role_complements in both directions)
+   - 25% reciprocal complementarity (role_complements on the candidate's primary role, both directions)
    - 20% geometric-mean reciprocal affinity sqrt(aff(A->B) * aff(B->A))
-   - 15% artistic / vibe compatibility (styles + semantic cosine similarity)
+   - 15% artistic / vibe compatibility (styles + semantic cosine similarity + clip cosine)
    - 10% bounded reciprocal exposure (<= 0.05) + freshness
 4. MMR diversity reranking with ~15% exploratory slots and TikTok/Instagram interleaving.
 """
@@ -46,12 +46,25 @@ MEMBER_FEED = """
         from preferences prefs
         join public.role_complements rc on rc.role_slug = any(prefs.roles)
     ),
+    creator_primary as (
+        select c.id as creator_id,
+            coalesce(c.primary_role, (
+                select r.role_slug
+                from public.creator_roles r
+                where r.creator_id = c.id
+                order by case when r.role_slug in ('lifestyle', 'storytelling') then 1 else 0 end,
+                         r.role_slug
+                limit 1
+            )) as primary_role
+        from public.creators c
+    ),
     reverse_complementary_creators as (
-        select distinct cr.creator_id
-        from public.creator_roles cr
-        join public.role_complements rc on rc.role_slug = cr.role_slug
+        select prim.creator_id
+        from creator_primary prim
+        join public.role_complements rc on rc.role_slug = prim.primary_role
         cross join preferences prefs
-        where rc.complement_role_slug = any(prefs.roles)
+        where prim.primary_role is not null
+          and rc.complement_role_slug = any(prefs.roles)
     ),
     creator_tags as (
         select tags.creator_id, 'role' as kind, tags.role_slug as slug, roles.label
@@ -73,6 +86,7 @@ MEMBER_FEED = """
     tag_signals as (
         select tags.creator_id, tags.kind, tags.slug, tags.label,
             case when tags.kind = 'role' then complementary.slug is not null
+                      and tags.slug = prim.primary_role
                  else tags.slug = any(prefs.styles) end as profile_match,
             coalesce(affinity.support, 0) > (liked.creator_id is not null)::int as likes_match,
             case
@@ -82,6 +96,7 @@ MEMBER_FEED = """
             end as weighted_affinity
         from creator_tags tags
         cross join preferences prefs
+        left join creator_primary prim on prim.creator_id = tags.creator_id
         left join complementary_roles complementary
             on tags.kind = 'role' and complementary.slug = tags.slug
         left join liked_tag_counts affinity on affinity.kind = tags.kind and affinity.slug = tags.slug
@@ -109,9 +124,12 @@ MEMBER_FEED = """
         select p.id, p.creator_id, p.platform, p.url, p.caption,
                p.hashtags, p.mentions, p.tagged_users, p.coauthors,
                p.published_at, p.duration_seconds, p.transcript,
+               p.inline_playable,
+               p.embedding as post_embedding,
                candidate.id as candidate_member_id,
                candidate.latitude as candidate_lat,
                candidate.longitude as candidate_lon,
+               candidate.location_label as candidate_location_label,
                liked.creator_id is not null as liked,
                coalesce(scores.complementary, false) as complementary,
                (rev_comp.creator_id is not null) as reverse_complementary,
@@ -156,12 +174,19 @@ MEMBER_FEED = """
     select rp.id, rp.platform, rp.url, rp.caption,
            rp.hashtags, rp.mentions, rp.tagged_users, rp.coauthors,
            rp.published_at, rp.duration_seconds, rp.transcript,
+           rp.inline_playable, rp.post_embedding,
            rp.playability_tier, rp.creator_slot,
            rp.complementary, rp.reverse_complementary,
            rp.shared_styles, rp.affinity, rp.reciprocal_boost,
-           rp.candidate_lat, rp.candidate_lon,
+           rp.candidate_lat, rp.candidate_lon, rp.candidate_location_label,
            rp.all_roles, rp.all_styles,
            c.vibe_summary,
+           c.latitude as creator_lat,
+           c.longitude as creator_lon,
+           c.follower_count as creator_followers,
+           c.location_label,
+           c.embedding as creator_embedding,
+           prim.primary_role,
            json_build_object(
                'username', c.username, 'name', c.name, 'profile_url', c.profile_url,
                'bio', c.bio, 'website', c.website, 'category', c.category,
@@ -204,6 +229,7 @@ MEMBER_FEED = """
            ) as recommendation
     from ranked_posts rp
     join public.creators c on c.id = rp.creator_id
+    left join creator_primary prim on prim.creator_id = c.id
     order by rp.playability_tier asc,
              rp.creator_slot asc,
              rp.complementary desc,
@@ -336,19 +362,149 @@ def _proximity_boost(v_lat: float | None, v_lon: float | None, c_lat: float | No
     return 0.0
 
 
+_GTA_NAMES = (
+    "toronto", "mississauga", "scarborough", "north york", "etobicoke",
+    "brampton", "vaughan", "markham", "richmond hill", "oakville",
+    "burlington", "pickering", "ajax", "whitby", "oshawa", "milton",
+    "newmarket", "aurora", "queen west", "kensington",
+)
+_DOWNTOWN_TORONTO = (43.6532, -79.3832)
+_GTA_RADIUS_KM = 75.0
+_GTA_LABEL = re.compile(r"\b(?:" + "|".join(re.escape(name) for name in _GTA_NAMES) + r")\b", re.IGNORECASE)
+
+# Clip cosine is scored on the raw [0, 1] scale; a clip with no text or vector gets
+# the same neutral value as every other blank clip so shared captions never reorder.
+_CLIP_WEIGHT = 1.0
+_CLIP_NEUTRAL = 0.25
+
+
+def _gta_label(label: str | None) -> bool:
+    return bool(label and _GTA_LABEL.search(label))
+
+
+def _coord_pair(lat, lon) -> tuple[float, float] | None:
+    return (float(lat), float(lon)) if lat is not None and lon is not None else None
+
+
+def _stored_vector(value) -> list[float] | None:
+    if not isinstance(value, (list, tuple)) or not value:
+        return None
+    try:
+        vec = [float(item) for item in value]
+    except (TypeError, ValueError):
+        return None
+    if not all(math.isfinite(v) for v in vec) or not any(abs(v) > 1e-12 for v in vec):
+        return None
+    return vec
+
+
+def _clip_match(viewer_stored: list[float] | None, viewer_hash: list[float], row: dict) -> float:
+    # Stored vectors come from an offline model, so only compare them with each other.
+    post_stored = _stored_vector(row.get("post_embedding"))
+    if post_stored is not None and viewer_stored is not None and len(post_stored) == len(viewer_stored):
+        viewer_vec, clip_vec = viewer_stored, post_stored
+    else:
+        clip_text = " ".join(
+            [
+                row.get("caption") or "",
+                row.get("transcript") or "",
+                " ".join(row.get("hashtags") or []),
+            ]
+        )
+        viewer_vec, clip_vec = viewer_hash, _embed_text(clip_text)
+    unit = _cosine_unit(viewer_vec, clip_vec)
+    return _CLIP_NEUTRAL if unit is None else max(0.0, 2.0 * unit - 1.0)
+
+
+def _candidate_place(row: dict) -> tuple[tuple[float, float] | None, str]:
+    coords = _coord_pair(row.get("creator_lat"), row.get("creator_lon")) or _coord_pair(
+        row.get("candidate_lat"), row.get("candidate_lon")
+    )
+    label = (row.get("location_label") or "").strip() or (row.get("candidate_location_label") or "").strip()
+    return coords, label
+
+
+def _in_metro(row: dict, anchor: tuple[float, float]) -> bool:
+    # The catalog row has to place the person. A member pin must not pull an
+    # unlocated import onto a metro page.
+    coords = _coord_pair(row.get("creator_lat"), row.get("creator_lon"))
+    label = (row.get("location_label") or "").strip()
+    if coords is None and not label:
+        return False
+    if coords is not None:
+        return _haversine_km(anchor[0], anchor[1], coords[0], coords[1]) <= _GTA_RADIUS_KM
+    return _gta_label(label)
+
+
+def _follower_penalty(viewer: int | None, candidate: int | None) -> float:
+    if not viewer or not candidate or viewer <= 0 or candidate <= 0:
+        return 0.0
+    gap = abs(math.log10(viewer) - math.log10(candidate))
+    return min(0.25, max(0.0, gap - 0.5) * 0.2)
+
+
 def rank_member_feed(connection, user_id, profile: dict, exclude: list[str], limit: int, offset: int) -> list[dict]:
     """Full adaptive, reciprocal, location-aware, MMR-diversified multi-platform feed ranking."""
-    viewer_loc = connection.execute(
-        "select latitude, longitude from public.member_profiles where id = %s",
-        (user_id,),
-    ).fetchone()
-    viewer_lat = viewer_loc["latitude"] if viewer_loc else None
-    viewer_lon = viewer_loc["longitude"] if viewer_loc else None
+    member_coords = creator_coords = None
+    member_label = creator_label = None
+    viewer_followers = None
+    viewer_embedding = None
+    viewer_username = (profile or {}).get("username")
+    if user_id:
+        member = connection.execute(
+            """
+            select m.latitude, m.longitude, m.location_label,
+                   c.latitude as creator_lat, c.longitude as creator_lon,
+                   c.location_label as creator_label,
+                   c.follower_count, c.username, c.embedding
+            from public.member_profiles m
+            left join public.creators c on c.id = m.creator_id
+            where m.id = %s
+            """,
+            (user_id,),
+        ).fetchone()
+        if member:
+            member_coords = _coord_pair(member["latitude"], member["longitude"])
+            member_label = member["location_label"]
+            creator_coords = _coord_pair(member["creator_lat"], member["creator_lon"])
+            creator_label = member["creator_label"]
+            viewer_followers = member["follower_count"]
+            viewer_username = viewer_username or member["username"]
+            viewer_embedding = _stored_vector(member["embedding"])
+    viewer_primary = None
+    if viewer_username:
+        creator = connection.execute(
+            """
+            select latitude, longitude, follower_count, location_label, embedding, primary_role
+            from public.creators where lower(username) = lower(%s)
+            """,
+            (viewer_username,),
+        ).fetchone()
+        if creator:
+            creator_coords = creator_coords or _coord_pair(creator["latitude"], creator["longitude"])
+            creator_label = creator_label or creator["location_label"]
+            if viewer_followers is None:
+                viewer_followers = creator["follower_count"]
+            viewer_embedding = viewer_embedding or _stored_vector(creator["embedding"])
+            viewer_primary = creator["primary_role"]
+    # A catalog primary role opens the complement door. Extra tags on the same
+    # person (a chef also marked startup) do not.
+    complement_roles = [viewer_primary] if viewer_primary else list(profile.get("roles") or [])
+    viewer_coords = member_coords or creator_coords
+    viewer_lat, viewer_lon = viewer_coords if viewer_coords else (None, None)
+    viewer_label = (member_label or "").strip() or (creator_label or "").strip()
+    coords_in_gta = viewer_coords is not None and (
+        _haversine_km(viewer_coords[0], viewer_coords[1], *_DOWNTOWN_TORONTO) <= _GTA_RADIUS_KM
+    )
+    viewer_in_gta = coords_in_gta or _gta_label(viewer_label)
+    # A viewer gated by label alone is measured from downtown Toronto, not from far-away coordinates.
+    metro_anchor = viewer_coords if coords_in_gta else _DOWNTOWN_TORONTO
 
-    # Fetch candidate pool (all eligible non-excluded posts up to 400 so MMR & interleaving see full pool)
+    # The window functions already scan every post; a gated viewer takes a wider pool so the
+    # metro filter still has local complements after unlocated accounts are removed.
     pool = connection.execute(
         MEMBER_FEED,
-        (user_id, profile["roles"], profile["styles"], exclude, 400, 0),
+        (user_id, complement_roles, profile["styles"], exclude, 1500 if viewer_in_gta else 400, 0),
     ).fetchall()
     if not pool:
         return []
@@ -408,13 +564,23 @@ def rank_member_feed(connection, user_id, profile: dict, exclude: list[str], lim
     ])
 
     user_roles = set(profile.get("roles") or [])
+    viewer_handle = (viewer_username or "").strip().lower()
 
     # Score every candidate in the pool using our 5-component reciprocal model
     scored = []
     for row in pool:
         creator_obj = row["creator"]
-        cand_roles = set(row.get("all_roles") or [])
-        same_role = bool(user_roles and (user_roles & cand_roles))
+        primary = row.get("primary_role")
+        same_role = bool(primary and primary in user_roles)
+        # GTA viewers only see playable local clips whose primary role complements or matches theirs;
+        # the page is left short rather than padded with unrelated creators.
+        if viewer_in_gta and (
+            (viewer_handle and (creator_obj.get("username") or "").lower() == viewer_handle)
+            or row.get("inline_playable") is not True
+            or not (row["complementary"] or same_role)
+            or not _in_metro(row, metro_anchor)
+        ):
+            continue
         cand_text = " ".join(
             [
                 creator_obj.get("bio") or "",
@@ -428,6 +594,7 @@ def rank_member_feed(connection, user_id, profile: dict, exclude: list[str], lim
             ]
         )
         cand_vec = _embed_text(cand_text)
+        clip_sim = _clip_match(viewer_embedding, user_identity_vec, row)
 
         # 1. Learned preference (30%)
         pref_sim = _cosine_unit(combined_pref, cand_vec)
@@ -445,17 +612,19 @@ def rank_member_feed(connection, user_id, profile: dict, exclude: list[str], lim
         aff_ba = max(0.05, 0.55 * dir_ba + 0.45 * art_sim)
         reciprocal_intent = math.sqrt(aff_ab * aff_ba)
 
-        # 4. Artistic / vibe compatibility (15%)
+        # 4. Artistic / vibe compatibility (15%), including how on-niche the shown clip is.
         style_score = min(1.0, float(row["shared_styles"]) / 2.0) if row["shared_styles"] else 0.0
-        artistic_compat = 0.60 * art_sim + 0.40 * style_score
+        artistic_compat = 0.60 * art_sim + 0.40 * style_score + _CLIP_WEIGHT * clip_sim
 
-        # 5. Intro readiness (10%) + Location proximity boost + Reciprocal incoming-like boost
+        # 5. Intro readiness (10%) + creator location + a soft audience-size penalty.
         readiness = 0.85 if creator_obj.get("member_id") else 0.65
-        prox_boost = _proximity_boost(
-            viewer_lat, viewer_lon, row.get("candidate_lat"), row.get("candidate_lon")
-        )
+        place, _ = _candidate_place(row)
+        prox_boost = _proximity_boost(viewer_lat, viewer_lon, *(place or (None, None)))
         recip_boost = 0.95 if row["reciprocal_boost"] else 0.0
-        similar_boost = 0.05 if same_role else 0.0
+        # Inside a metro page, someone who does the same craft leads. A complement
+        # still wins when the clip itself is much closer than that peer's clip.
+        similar_boost = (0.17 if viewer_in_gta else 0.05) if same_role else 0.0
+        size_penalty = _follower_penalty(viewer_followers, row.get("creator_followers"))
 
         base_score = (
             0.30 * learned_pref
@@ -464,7 +633,7 @@ def rank_member_feed(connection, user_id, profile: dict, exclude: list[str], lim
             + 0.15 * artistic_compat
             + 0.10 * readiness
         )
-        total_score = base_score + prox_boost + recip_boost + similar_boost
+        total_score = base_score + prox_boost + recip_boost + similar_boost - size_penalty
 
         scored.append(
             {
@@ -472,12 +641,22 @@ def rank_member_feed(connection, user_id, profile: dict, exclude: list[str], lim
                 "vec": cand_vec,
                 "score": total_score,
                 "complementarity": complementarity,
-                "tier": int(row["playability_tier"]),
-                "slot": int(row["creator_slot"]),
+                "tier": 0 if viewer_in_gta else int(row["playability_tier"]),
+                "slot": 0 if viewer_in_gta else int(row["creator_slot"]),
                 "platform": row["platform"],
                 "roles": set(row.get("all_roles") or []),
             }
         )
+
+    if viewer_in_gta:
+        # Every gated row is playable, so keep each creator's best-scoring clip in one MMR group.
+        best_clip: dict[str, dict] = {}
+        for item in scored:
+            handle = (item["row"]["creator"].get("username") or item["row"]["id"]).lower()
+            previous = best_clip.get(handle)
+            if previous is None or item["score"] > previous["score"]:
+                best_clip[handle] = item
+        scored = list(best_clip.values())
 
     # Group by (playability_tier, creator_slot) so inline-playable=true & 1-per-creator always hold,
     # then apply MMR diversity + 15% exploration + TikTok/Instagram interleaving within each group.
@@ -496,7 +675,7 @@ def rank_member_feed(connection, user_id, profile: dict, exclude: list[str], lim
         selected_group: list[dict] = []
         while remaining:
             step = len(selected_group)
-            want_explore = step >= 3 and step % 5 == 4
+            want_explore = (not viewer_in_gta) and step >= 3 and step % 5 == 4
             last_platform = selected_group[-1]["platform"] if selected_group else None
             has_other_platform = last_platform is not None and any(
                 c["platform"] != last_platform for c in remaining
