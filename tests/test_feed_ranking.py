@@ -8,7 +8,7 @@ TORONTO = (43.6532, -79.3832)
 MISSISSAUGA = (43.5890, -79.6441)
 MONTREAL = (45.5019, -73.5674)
 PUBLIC_KEYS = {"id", "platform", "url", "caption", "hashtags", "mentions", "tagged_users", "coauthors",
-               "published_at", "duration_seconds", "transcript", "creator", "mutual", "liked", "recommendation"}
+               "published_at", "duration_seconds", "transcript", "inline_playable", "creator", "mutual", "liked", "recommendation"}
 
 
 def post(post_id, primary, *, complementary=False, reverse=False, coords=None, label=None, playable=True,
@@ -99,6 +99,16 @@ class GtaGateTests(unittest.TestCase):
         rows = rank(located_pool(), viewer={"latitude": MONTREAL[0], "longitude": MONTREAL[1],
                                             "location_label": "Montreal"})
         self.assertEqual(len(rows), len(located_pool()))
+
+    def test_blocked_clip_stays_on_an_ungated_feed_and_keeps_its_flag(self):
+        pool = [
+            post("playable", "startup_builder", complementary=True, playable=True),
+            post("blocked", "startup_builder", complementary=True, playable=False),
+        ]
+        rows = rank(pool)
+        blocked = next(row for row in rows if row["id"] == "blocked")
+        self.assertIs(blocked["inline_playable"], False)
+        self.assertIn("playable", {row["id"] for row in rows})
 
     def test_viewer_without_location_keeps_full_pool(self):
         rows = rank(located_pool())

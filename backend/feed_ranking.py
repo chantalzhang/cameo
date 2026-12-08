@@ -342,6 +342,7 @@ def _strip_internal_fields(row: dict) -> dict:
         "published_at": row["published_at"],
         "duration_seconds": row["duration_seconds"],
         "transcript": row["transcript"],
+        "inline_playable": row.get("inline_playable"),
         "creator": row["creator"],
         "mutual": row.get("mutual"),
         "liked": row["liked"],
