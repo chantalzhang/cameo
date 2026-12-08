@@ -530,6 +530,15 @@ def _follower_penalty(viewer: int | None, candidate: int | None) -> float:
     return min(0.25, max(0.0, gap - 0.5) * 0.2)
 
 
+def _viewer_complement_roles(profile: dict) -> list[str]:
+    """One primary role from the viewer profile opens the SQL complement door (not creators.primary_role)."""
+    roles = list(profile.get("roles") or [])
+    if not roles:
+        return []
+    preferred = sorted(role for role in roles if role not in ("lifestyle", "storytelling"))
+    return [preferred[0] if preferred else sorted(roles)[0]]
+
+
 def rank_member_feed(connection, user_id, profile: dict, exclude: list[str], limit: int, offset: int) -> list[dict]:
     """Full adaptive, reciprocal, location-aware, MMR-diversified multi-platform feed ranking."""
     member_coords = creator_coords = None
@@ -558,13 +567,12 @@ def rank_member_feed(connection, user_id, profile: dict, exclude: list[str], lim
             viewer_followers = member["follower_count"]
             viewer_username = viewer_username or member["username"]
             viewer_embedding = _stored_vector(member["embedding"])
-    viewer_primary = None
     viewer_clips: list = []
     if viewer_username:
         creator = connection.execute(
             """
             select id, latitude, longitude, follower_count, location_label,
-                   embedding[1:256] as embedding, primary_role
+                   embedding[1:256] as embedding
             from public.creators where lower(username) = lower(%s)
             """,
             (viewer_username,),
@@ -575,7 +583,6 @@ def rank_member_feed(connection, user_id, profile: dict, exclude: list[str], lim
             if viewer_followers is None:
                 viewer_followers = creator["follower_count"]
             viewer_embedding = viewer_embedding or _stored_vector(creator["embedding"])
-            viewer_primary = creator["primary_role"]
             viewer_clips = [
                 _stored_vector(clip["embedding"])
                 for clip in connection.execute(
@@ -585,9 +592,7 @@ def rank_member_feed(connection, user_id, profile: dict, exclude: list[str], lim
                 ).fetchall()
             ]
     viewer_content = _content_vector(viewer_embedding, [_unit(clip) for clip in viewer_clips])
-    # A catalog primary role opens the complement door. Extra tags on the same
-    # person (a chef also marked startup) do not.
-    complement_roles = [viewer_primary] if viewer_primary else list(profile.get("roles") or [])
+    complement_roles = _viewer_complement_roles(profile)
     viewer_coords = member_coords or creator_coords
     viewer_label = (member_label or "").strip() or (creator_label or "").strip()
     coords_in_gta = viewer_coords is not None and (
@@ -685,7 +690,9 @@ def rank_member_feed(connection, user_id, profile: dict, exclude: list[str], lim
             ):
                 continue
             tagged = bool(row["complementary"] or same_role)
-            if match_gates and closeness is not None:
+            if match_gates:
+                if closeness is None:
+                    continue
                 if closeness < _MATCH_DOOR and not (tagged and closeness >= _MATCH_FLOOR):
                     continue
             elif not tagged:

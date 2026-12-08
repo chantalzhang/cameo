@@ -1,7 +1,7 @@
 import unittest
 
 from backend.feed_ranking import (MEMBER_FEED, _clip_match, _embed_text, _follower_penalty, _place_boost,
-                                  rank_member_feed)
+                                  _viewer_complement_roles, rank_member_feed)
 
 
 TORONTO = (43.6532, -79.3832)
@@ -142,6 +142,14 @@ class ClipScoreTests(unittest.TestCase):
                          _clip_match(None, _embed_text("tech"), post("blank", "tech")))
 
 
+class ViewerComplementRoleTests(unittest.TestCase):
+    def test_profile_roles_not_catalog_primary(self):
+        self.assertEqual(_viewer_complement_roles({"roles": ["chef", "startup_builder"]}), ["chef"])
+        self.assertEqual(_viewer_complement_roles({"roles": ["tech", "startup_builder"]}), ["startup_builder"])
+        self.assertEqual(_viewer_complement_roles({"roles": ["lifestyle", "chef"]}), ["chef"])
+        self.assertEqual(_viewer_complement_roles({"roles": []}), [])
+
+
 class ContentMatchTests(unittest.TestCase):
     def pool(self):
         crowd = [post(f"crowd{n}", "lifestyle", coords=TORONTO, embedding=[0.0, 1.0, 0.0, 0.0]) for n in range(20)]
@@ -166,6 +174,16 @@ class ContentMatchTests(unittest.TestCase):
         pool = self.pool()[18:]
         rows = rank(pool, viewer={"latitude": TORONTO[0], "longitude": TORONTO[1], "embedding": [1.0, 0.0, 0.0, 0.0]})
         self.assertEqual([row["id"] for row in rows], ["close_tagged", "far_tagged"])
+
+    def test_tagged_rows_without_vectors_are_dropped_when_content_gates(self):
+        pool = self.pool() + [
+            post("no_vec", "ghost", complementary=True, coords=TORONTO, embedding=None),
+        ]
+        rows = rank(
+            pool,
+            viewer={"latitude": TORONTO[0], "longitude": TORONTO[1], "embedding": [1.0, 0.0, 0.0, 0.0]},
+        )
+        self.assertNotIn("no_vec", {row["id"] for row in rows})
 
 
 class PlaceBoostTests(unittest.TestCase):
