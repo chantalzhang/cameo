@@ -334,7 +334,7 @@ function ReelDialog({ details, onClose }: {
                   <p className="feed-details-meta">{details.creator.handle}</p>
                 </div>
               </div>
-              {details.mutualName && <p className="feed-details-meta">Connected through {details.mutualName}</p>}
+              {details.mutualName && <p className="feed-details-meta">{details.mutualKind === 'shared_follower' ? 'Shared follower: ' : 'Connected through '}{details.mutualName}</p>}
               {details.reason && <p>{details.reason}</p>}
               <p>{details.creator.bio}</p>
               <p className="feed-details-meta">{details.reel.category}</p>

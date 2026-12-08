@@ -25,6 +25,7 @@ interface LiveFeedPost {
   liked?: boolean
   reason?: string | null
   recommendation?: FeedDiscoverySignals | null
+  mutual?: { kind?: 'connection' | 'shared_follower'; name?: string | null; username?: string | null } | null
   introduction?: { mutual_name?: string | null; mutualCreatorName?: string | null } | null
   creator: {
     username: string
@@ -52,6 +53,7 @@ export interface LiveReelEntry {
   postId: string
   memberId?: string
   mutualName?: string
+  mutualKind?: 'connection' | 'shared_follower'
   reason?: string
   matchNiche?: string
   liked: boolean
@@ -135,7 +137,9 @@ function toEntry(row: LiveFeedPost): LiveReelEntry[] {
       profileUrl: allowedUrl(row.creator.profile_url)?.href,
     },
     memberId,
-    mutualName: row.introduction?.mutual_name || row.introduction?.mutualCreatorName || undefined,
+    mutualName: row.mutual?.kind ? row.mutual.name || row.mutual.username || undefined
+      : row.introduction?.mutual_name || row.introduction?.mutualCreatorName || undefined,
+    mutualKind: row.mutual?.kind,
     reason: recommendationReason(row),
     matchNiche: [...(row.recommendation?.complementary_roles ?? []), ...(row.recommendation?.liked_roles ?? [])]
       .find(tag => tag.label.trim())?.label.trim(),

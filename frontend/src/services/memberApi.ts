@@ -9,6 +9,7 @@ export interface MemberProfile {
   profile_url?: string | null
   niches?: string[]
   connected_platforms?: Platform[]
+  primary_role_slug?: string | null
   roles: string[]
   styles: string[]
 }
@@ -26,6 +27,7 @@ export interface MemberCatalog {
 export interface ProfileUpdate {
   name: string
   bio: string
+  primary_role_slug?: string | null
   roles: string[]
   styles: string[]
 }

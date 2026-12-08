@@ -19,8 +19,13 @@ Combines:
 
 from __future__ import annotations
 
+import logging
 import math
 import re
+from functools import lru_cache
+from time import perf_counter
+
+logger = logging.getLogger(__name__)
 
 
 # Base SQL candidate fetch (kept compatible with tests and fast single-roundtrip Postgres query)
@@ -195,9 +200,10 @@ MEMBER_FEED = """
                'bio', c.bio, 'website', c.website, 'category', c.category,
                'member_id', rp.candidate_member_id, 'avatar_url', coalesce(to_jsonb(c)->>'avatar_url', (select to_jsonb(mp)->>'avatar_url' from public.member_profiles mp where mp.id = rp.candidate_member_id))
            ) as creator,
-           coalesce(
+           case when rp.candidate_member_id is not null
+                and (select member_id from preferences) is not null then coalesce(
                (
-                   select json_build_object('username', mc.username, 'name', mc.name)
+                   select json_build_object('kind', 'connection', 'username', mc.username, 'name', mc.name)
                    from public.member_connections c1
                    join public.member_connections c2
                      on c2.connected_member_id = c1.connected_member_id
@@ -210,6 +216,7 @@ MEMBER_FEED = """
                ),
                (
                    select json_build_object(
+                       'kind', 'shared_follower',
                        'username', f1.follower_username,
                        'name', coalesce(f1.follower_name, f1.follower_username)
                    )
@@ -222,7 +229,7 @@ MEMBER_FEED = """
                    order by f1.fetched_at asc
                    limit 1
                )
-           ) as mutual,
+           ) end as mutual,
            rp.liked,
            json_build_object(
                'complementary_roles', rp.complementary_roles,
@@ -269,13 +276,14 @@ _CONCEPT_AXES = (
 )
 
 
-def _embed_text(text: str) -> list[float]:
+@lru_cache(maxsize=2048)
+def _embed_text(text: str) -> tuple[float, ...]:
     cleaned = re.sub(r"[^a-z0-9_\s-]", " ", (text or "").lower())
     tokens = [t for t in cleaned.split() if len(t) > 1]
     dims = 64
     vec = [0.0] * dims
     if not tokens:
-        return vec
+        return tuple(vec)
 
     for idx, terms in enumerate(_CONCEPT_AXES):
         score = 0.0
@@ -297,7 +305,7 @@ def _embed_text(text: str) -> list[float]:
         vec[base + (h % span)] += 0.25 if (h & 1) == 0 else -0.25
 
     norm = math.sqrt(sum(v * v for v in vec))
-    return [v / norm for v in vec] if norm > 1e-12 else vec
+    return tuple(v / norm for v in vec) if norm > 1e-12 else tuple(vec)
 
 
 def _cosine_unit(a: list[float], b: list[float]) -> float | None:
@@ -531,16 +539,20 @@ def _follower_penalty(viewer: int | None, candidate: int | None) -> float:
 
 
 def _viewer_complement_roles(profile: dict) -> list[str]:
-    """One primary role from the viewer profile opens the SQL complement door (not creators.primary_role)."""
+    """One role opens the SQL complement door. A chosen primary wins; otherwise the first non-lifestyle tag."""
     roles = list(profile.get("roles") or [])
     if not roles:
         return []
+    chosen = profile.get("primary_role_slug") or profile.get("primary_role")
+    if chosen and chosen in roles:
+        return [chosen]
     preferred = sorted(role for role in roles if role not in ("lifestyle", "storytelling"))
     return [preferred[0] if preferred else sorted(roles)[0]]
 
 
 def rank_member_feed(connection, user_id, profile: dict, exclude: list[str], limit: int, offset: int) -> list[dict]:
     """Full adaptive, reciprocal, location-aware, MMR-diversified multi-platform feed ranking."""
+    started = perf_counter()
     member_coords = creator_coords = None
     member_label = creator_label = None
     viewer_followers = None
@@ -608,6 +620,7 @@ def rank_member_feed(connection, user_id, profile: dict, exclude: list[str], lim
         MEMBER_FEED,
         (user_id, complement_roles, profile["styles"], exclude, 1500 if viewer_in_gta else 400, 0),
     ).fetchall()
+    candidates_loaded = perf_counter()
     if not pool:
         return []
 
@@ -637,7 +650,8 @@ def rank_member_feed(connection, user_id, profile: dict, exclude: list[str], lim
         order by likes.created_at asc
         """,
         (user_id,),
-    ).fetchall()
+    ).fetchall() if user_id is not None else []
+    inputs_loaded = perf_counter()
 
     short_pref = list(user_identity_vec)
     long_pref = list(user_identity_vec)
@@ -776,6 +790,7 @@ def rank_member_feed(connection, user_id, profile: dict, exclude: list[str], lim
 
     # Group by (playability_tier, creator_slot) so inline-playable=true & 1-per-creator always hold,
     # then apply MMR diversity + 15% exploration + TikTok/Instagram interleaving within each group.
+    scored_at = perf_counter()
     groups: dict[tuple[int, int], list[dict]] = {}
     for item in scored:
         key = (item["tier"], item["slot"])
@@ -827,5 +842,11 @@ def rank_member_feed(connection, user_id, profile: dict, exclude: list[str], lim
             selected_group.append(chosen)
         ordered.extend(selected_group)
 
+    logger.info(
+        "feed_rank guest=%s candidates=%d candidate_sql_ms=%.1f preference_inputs_ms=%.1f scoring_ms=%.1f mmr_ms=%.1f",
+        user_id is None, len(pool), (candidates_loaded - started) * 1000,
+        (inputs_loaded - candidates_loaded) * 1000, (scored_at - inputs_loaded) * 1000,
+        (perf_counter() - scored_at) * 1000,
+    )
     page = ordered[offset : offset + limit]
     return [_strip_internal_fields(item["row"]) for item in page]

@@ -148,6 +148,14 @@ class ViewerComplementRoleTests(unittest.TestCase):
         self.assertEqual(_viewer_complement_roles({"roles": ["tech", "startup_builder"]}), ["startup_builder"])
         self.assertEqual(_viewer_complement_roles({"roles": ["lifestyle", "chef"]}), ["chef"])
         self.assertEqual(_viewer_complement_roles({"roles": []}), [])
+        self.assertEqual(
+            _viewer_complement_roles({"roles": ["comedy", "creative_coder"], "primary_role_slug": "creative_coder"}),
+            ["creative_coder"],
+        )
+        self.assertEqual(
+            _viewer_complement_roles({"roles": ["chef"], "primary_role_slug": "filmmaker"}),
+            ["chef"],
+        )
 
 
 class ContentMatchTests(unittest.TestCase):

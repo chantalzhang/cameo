@@ -159,7 +159,7 @@ def fetch_apify_profile(platform, username):
 
 def catalog_profile(connection, platform, username, profile_url):
     catalog = connection.execute("""
-        select c.name, c.bio,
+        select c.name, c.bio, c.primary_role,
             array(select role_slug from public.creator_roles where creator_id = c.id order by role_slug) as roles,
             array(select style_slug from public.creator_styles where creator_id = c.id order by style_slug) as styles
         from public.creators c where lower(c.username) = %s
@@ -168,7 +168,8 @@ def catalog_profile(connection, platform, username, profile_url):
     if catalog:
         return {"platform": platform, "username": username, "profile_url": profile_url,
                 "name": catalog["name"] or username, "bio": catalog["bio"] or "",
-                "roles": catalog["roles"], "styles": catalog["styles"]}
+                "roles": catalog["roles"], "styles": catalog["styles"],
+                "primary_role": catalog["primary_role"]}
     return None
 
 

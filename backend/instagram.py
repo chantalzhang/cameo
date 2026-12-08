@@ -258,6 +258,7 @@ class ProfileUpdate(BaseModel):
     name: str = Field(max_length=200)
     bio: str = Field(max_length=2000)
     niches: list[str] | None = Field(default=None, max_length=12)
+    primary_role_slug: str | None = Field(default=None, max_length=64)
     roles: list[str] | None = Field(default=None, max_length=20)
     styles: list[str] | None = Field(default=None, max_length=20)
 
@@ -270,6 +271,10 @@ def read_profile(connection, user_id):
                 case when m.tiktok_open_id is not null then 'tiktok' end,
                 case when m.instagram_user_id is not null then 'instagram' end
             ], null) as connected_platforms,
+            case when exists (
+                select 1 from public.creator_roles cr
+                where cr.creator_id = c.id and cr.role_slug = m.primary_role_slug
+            ) then m.primary_role_slug end as primary_role_slug,
             array(select role_slug from public.creator_roles where creator_id = c.id order by role_slug) as roles,
             array(select style_slug from public.creator_styles where creator_id = c.id order by style_slug) as styles
         from public.member_profiles m join public.creators c on c.id = m.creator_id
@@ -312,8 +317,11 @@ def update_profile(request: Request, body: ProfileUpdate, user: Annotated[AuthUs
             where m.id = %s for update of c
         """, (user.id,))
         profile = read_profile(connection, user.id)
+        next_roles = body.roles if body.roles is not None else profile["roles"]
+        primary_set = "primary_role_slug" in body.model_fields_set
+        if primary_set and body.primary_role_slug is not None and body.primary_role_slug not in next_roles:
+            raise HTTPException(422, "Primary role must be one of your selected roles.")
         if body.roles is not None or body.styles is not None:
-            next_roles = body.roles if body.roles is not None else profile["roles"]
             next_styles = body.styles if body.styles is not None else profile["styles"]
             unknown = connection.execute("""
                 select slug from unnest(%s::text[]) as requested(slug)
@@ -347,6 +355,16 @@ def update_profile(request: Request, body: ProfileUpdate, user: Annotated[AuthUs
                 update public.creators set name = %s, bio = %s
                 where id = (select creator_id from public.member_profiles where id = %s)
             """, (body.name, body.bio, user.id))
+        if primary_set:
+            connection.execute(
+                "update public.member_profiles set primary_role_slug = %s where id = %s",
+                (body.primary_role_slug, user.id),
+            )
+        elif body.roles is not None:
+            connection.execute("""
+                update public.member_profiles set primary_role_slug = null
+                where id = %s and primary_role_slug <> all(%s::text[])
+            """, (user.id, next_roles))
         return read_profile(connection, user.id)
 
 

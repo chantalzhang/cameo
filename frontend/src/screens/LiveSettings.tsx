@@ -11,6 +11,7 @@ function createDraft(profile: MemberProfile): ProfileUpdate {
   return {
     name: profile.name ?? profile.username,
     bio: profile.bio ?? '',
+    primary_role_slug: profile.primary_role_slug ?? null,
     roles: profile.roles,
     styles: profile.styles,
   }
@@ -90,10 +91,11 @@ export default function LiveSettings() {
     setDraft(current => {
       if (!current) return current
       const list = current[field]
-      return {
-        ...current,
-        [field]: list.includes(slug) ? list.filter(item => item !== slug) : [...list, slug].slice(0, 20),
-      }
+      const next = list.includes(slug) ? list.filter(item => item !== slug) : [...list, slug].slice(0, 20)
+      const primary = field === 'roles' && current.primary_role_slug && !next.includes(current.primary_role_slug)
+        ? null
+        : current.primary_role_slug
+      return { ...current, [field]: next, primary_role_slug: primary }
     })
   }
 
@@ -196,7 +198,7 @@ export default function LiveSettings() {
                         key={`${opt.field}:${opt.slug}`}
                         className="rounded border border-white/25 px-2.5 py-1 text-sm"
                       >
-                        {opt.label}
+                        {opt.label}{opt.field === 'roles' && opt.slug === draft?.primary_role_slug ? ' · Primary' : ''}
                       </span>
                     ))
                   )}
@@ -216,7 +218,7 @@ export default function LiveSettings() {
                             : 'border-white/20 text-white/75'
                         }`}
                       >
-                        {opt.label}
+                        {opt.label}{opt.field === 'roles' && opt.slug === draft?.primary_role_slug ? ' · Primary' : ''}
                       </button>
                     )
                   })}
@@ -224,6 +226,19 @@ export default function LiveSettings() {
               )}
             </section>
 
+            {editingNiches && draft && draft.roles.length > 0 && catalog && (
+              <label className="grid gap-2 text-sm">
+                Primary role
+                <select className="rounded border border-white/25 bg-black px-2 py-2 text-base"
+                  value={draft.primary_role_slug ?? ''}
+                  onChange={event => setDraft({ ...draft, primary_role_slug: event.target.value || null })}>
+                  <option value="">Use default ranking</option>
+                  {catalog.roles.filter(role => draft.roles.includes(role.slug)).map(role => (
+                    <option key={role.slug} value={role.slug}>{role.label}</option>
+                  ))}
+                </select>
+              </label>
+            )}
             {editingNiches && (
               <button type="submit" className="justify-self-start rounded border border-white/30 px-3 py-2" disabled={pending}>
                 Save niches
