@@ -371,7 +371,7 @@
 
 .feed-tiktok-playback {
   position: absolute;
-  left: 8px;
+  right: 8px;
   bottom: 8px;
   display: grid;
   place-items: center;
