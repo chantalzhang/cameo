@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { ArrowRight, ChevronDown } from 'lucide-react'
+import { useEffect, useRef, useState, type FocusEvent, type FormEvent, type PointerEvent } from 'react'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { PlatformIcon } from '../components/PlatformIcon'
@@ -32,6 +33,7 @@ export default function Login({ demoSignIn = false }: { demoSignIn?: boolean }) 
   const [profile, setProfile] = useState('')
   const [platform, setPlatform] = useState<Platform>('instagram')
   const [loadingProfile, setLoadingProfile] = useState(false)
+  const [lookupPhase, setLookupPhase] = useState<'profile' | 'roles'>('profile')
   const [profileError, setProfileError] = useState('')
   const [pendingProfile, setPendingProfile] = useState<PublicProfilePreview | null>(null)
   const [roleChoices, setRoleChoices] = useState<CatalogItem[]>([])
@@ -147,11 +149,13 @@ export default function Login({ demoSignIn = false }: { demoSignIn?: boolean }) 
     }
     if (entering.current) return
     entering.current = true
+    setLookupPhase('profile')
     setLoadingProfile(true)
     setProfileError('')
     try {
       const snapshot = await loadPublicProfile(profile, platform)
       if (!snapshot.roles.length) {
+        setLookupPhase('roles')
         const catalog = await memberApi.catalog(AbortSignal.timeout(10000))
         setRoleChoices(catalog.roles)
         setPendingProfile(snapshot)
@@ -177,10 +181,29 @@ export default function Login({ demoSignIn = false }: { demoSignIn?: boolean }) 
   }
 
   const cinemaEase = [0.22, 1, 0.36, 1] as const
-  const isFormOpen = panel !== 'none'
+  const authSheetOpen = panel === 'signup' || panel === 'login' || panel === 'reset' || panel === 'update_password'
+  const previewOpen = panel === 'preview'
+  const sheetRef = useRef<HTMLDialogElement>(null)
+  const usernameOnly = profile.trim() && !/^(?:https?:\/\/|(?:www\.)?(?:instagram|tiktok)\.com\/)/i.test(profile.trim())
+
+  useEffect(() => {
+    const sheet = sheetRef.current
+    if (!sheet) return
+    if (authSheetOpen && !sheet.open) sheet.showModal()
+    if (!authSheetOpen && sheet.open) sheet.close()
+  }, [authSheetOpen])
+
+  function markPointerFocus(event: PointerEvent) {
+    const target = event.target
+    if (target instanceof HTMLInputElement && target.type !== 'radio') target.dataset.pointerFocus = ''
+  }
+
+  function clearPointerFocus(event: FocusEvent) {
+    if (event.target instanceof HTMLElement) delete event.target.dataset.pointerFocus
+  }
 
   return (
-    <div className={`loft relative isolate flex size-full flex-col justify-between [scrollbar-width:none] [&::-webkit-scrollbar]:hidden ${isFormOpen ? 'overflow-y-auto' : 'overflow-hidden'}`}>
+    <div className={`loft relative isolate flex size-full flex-col justify-between [scrollbar-width:none] [&::-webkit-scrollbar]:hidden ${previewOpen ? 'overflow-y-auto' : 'overflow-hidden'}`}>
       <link rel="preload" as="image" href={feedVideos[0]?.poster} />
       <div className="pointer-events-none absolute inset-0 -z-20 overflow-hidden" aria-hidden="true">
         <motion.img
@@ -258,7 +281,6 @@ export default function Login({ demoSignIn = false }: { demoSignIn?: boolean }) 
                 whileTap={{ scale: 0.98 }}
                 type="button"
                 className="loft__button loft__button--instagram"
-                aria-expanded={panel === 'signup'}
                 disabled={authPending}
                 onClick={() => openPanel('signup')}
               >
@@ -276,178 +298,173 @@ export default function Login({ demoSignIn = false }: { demoSignIn?: boolean }) 
               </motion.button>
             </div>
 
-            {(panel === 'signup' || panel === 'login' || panel === 'reset' || panel === 'update_password') && (
-              <form className="mt-2 flex flex-col gap-3 rounded-xl border border-white/15 bg-black/80 p-4 text-white backdrop-blur-md" onSubmit={submitEmailAuth}>
-                <div className="flex items-center justify-between">
-                  <p className="text-sm font-medium">
-                    {panel === 'signup'
-                      ? 'Create your CAMEO account'
-                      : panel === 'login'
-                        ? 'Sign in with email'
-                        : panel === 'update_password'
-                          ? 'Set a new password'
-                          : 'Reset your password'}
-                  </p>
-                  <button type="button" className="text-xs text-white/60 underline disabled:opacity-40" disabled={authPending} onClick={() => openPanel('none')}>Close</button>
-                </div>
-
-                {panel !== 'update_password' && (
-                  <label className="flex flex-col gap-1 text-xs text-white/80">
-                    Email
-                    <input
-                      autoFocus
-                      required
-                      type="email"
-                      autoComplete="email"
-                      className="rounded-lg border border-white/25 bg-black/50 p-2.5 text-sm text-white"
-                      placeholder="you@example.com"
-                      value={email}
-                      onChange={event => setEmail(event.target.value)}
-                      disabled={authPending}
-                    />
-                  </label>
-                )}
-
-                {panel !== 'reset' && (
-                  <label className="flex flex-col gap-1 text-xs text-white/80">
-                    {panel === 'update_password' ? 'New password' : 'Password'}
-                    <input
-                      autoFocus={panel === 'update_password'}
-                      required
-                      minLength={panel === 'signup' || panel === 'update_password' ? 8 : 1}
-                      type="password"
-                      autoComplete={panel === 'login' ? 'current-password' : 'new-password'}
-                      className="rounded-lg border border-white/25 bg-black/50 p-2.5 text-sm text-white"
-                      placeholder={panel === 'login' ? 'Your password' : 'At least 8 characters'}
-                      value={password}
-                      onChange={event => setPassword(event.target.value)}
-                      disabled={authPending}
-                    />
-                  </label>
-                )}
-
-                {panel === 'signup' && (
-                  <>
-                    <div className="flex gap-2">
-                      {(['instagram', 'tiktok'] as const).map(p => (
-                        <button
-                          key={p}
-                          type="button"
-                          onClick={() => setHandlePlatform(p)}
-                          disabled={authPending}
-                          className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium capitalize transition ${
-                            handlePlatform === p
-                              ? 'border-white bg-white text-black'
-                              : 'border-white/25 bg-transparent text-white/80'
-                          }`}
-                        >
-                          <PlatformIcon platform={p} size={14} />
-                          {p}
-                        </button>
-                      ))}
-                    </div>
-                    <label className="flex flex-col gap-1 text-xs text-white/80">
-                      Your public {handlePlatform === 'instagram' ? 'Instagram' : 'TikTok'} username or link
-                      <input
-                        required
-                        maxLength={256}
-                        autoCapitalize="none"
-                        autoCorrect="off"
-                        spellCheck={false}
-                        className="rounded-lg border border-white/25 bg-black/50 p-2.5 text-sm text-white"
-                        placeholder={handlePlatform === 'instagram' ? '@username or instagram.com/username' : '@username or tiktok.com/@username'}
-                        value={handleInput}
-                        onChange={event => setHandleInput(event.target.value)}
-                        disabled={authPending}
-                      />
-                    </label>
-                  </>
-                )}
-
-                <button
-                  type="submit"
-                  className="mt-1 rounded-full bg-white py-2.5 text-sm font-semibold text-black disabled:opacity-50"
-                  disabled={authPending}
-                >
-                  {authPending
-                    ? (panel === 'signup' ? 'Setting up your profile…' : panel === 'login' ? 'Signing in…' : panel === 'update_password' ? 'Updating password…' : 'Sending reset link…')
-                    : (panel === 'signup' ? 'Create account' : panel === 'login' ? 'Sign in' : panel === 'update_password' ? 'Update password' : 'Send reset link')}
-                </button>
-
-                {panel === 'login' && (
-                  <button
-                    type="button"
-                    className="mx-auto text-xs text-white/60 underline underline-offset-4 disabled:opacity-40"
-                    disabled={authPending}
-                    onClick={() => openPanel('reset')}
-                  >
-                    Forgot password?
-                  </button>
-                )}
-                {(panel === 'reset' || panel === 'update_password') && (
-                  <button
-                    type="button"
-                    className="mx-auto text-xs text-white/60 underline underline-offset-4 disabled:opacity-40"
-                    disabled={authPending}
-                    onClick={() => openPanel('login')}
-                  >
-                    Back to sign in
-                  </button>
-                )}
-                {authNotice && <p role="status" className="text-xs text-emerald-200">{authNotice}</p>}
-                {authError && <p role="alert" className="text-xs text-amber-200">{authError}</p>}
-              </form>
-            )}
-
-            <div className="mt-2 flex flex-col gap-3">
+            <div className="guest-entry">
               <button
                 type="button"
-                className="mx-auto text-xs text-white/70 underline underline-offset-4 disabled:opacity-40"
-                aria-expanded={panel === 'preview'}
-                disabled={authPending}
+                className="guest-entry-button"
+                aria-expanded={previewOpen}
+                aria-controls="guest-preview-fields"
+                disabled={authPending || loadingProfile}
                 onClick={() => openPanel('preview')}
               >
-                Paste a public profile to test
+                <span>
+                  Preview a creator’s feed
+                  <small>No account needed</small>
+                </span>
+                <ChevronDown size={16} aria-hidden="true" />
               </button>
-              {panel === 'preview' && (
-                <form className="flex flex-col gap-3 rounded-xl border border-white/15 bg-black/80 p-4 text-white backdrop-blur-md" onSubmit={previewProfile}>
-                  <p className="text-sm">Preview the feed of any public profile.</p>
-                  <label className="flex flex-col gap-1 text-sm">
-                    Platform (for usernames)
-                    <select className="rounded border border-white/40 bg-black p-2" value={platform}
-                      onChange={event => setPlatform(event.target.value as Platform)} disabled={loadingProfile || Boolean(pendingProfile)}>
-                      <option value="instagram">Instagram</option>
-                      <option value="tiktok">TikTok</option>
-                    </select>
-                  </label>
-                  <label className="flex flex-col gap-1 text-sm">
-                    Public profile link or username
-                    <input autoFocus required maxLength={256} autoCapitalize="none" autoCorrect="off" spellCheck={false}
-                      className="rounded border border-white/40 bg-transparent p-2" placeholder="@username or profile link"
-                      value={profile} onChange={event => setProfile(event.target.value)} disabled={loadingProfile || Boolean(pendingProfile)} />
-                  </label>
-                  {pendingProfile && (
-                    <label className="flex flex-col gap-1 text-sm">
-                      {pendingProfile.name}: choose a creative role for this demo
-                      <span>No creative tags were available from the public metadata. This choice stays in your preview.</span>
-                      <select required className="rounded border border-white/40 bg-black p-2" value={demoRole}
-                        onChange={event => setDemoRole(event.target.value)}>
-                        <option value="">Choose a role</option>
-                        {roleChoices.map(role => <option key={role.slug} value={role.slug}>{role.label}</option>)}
-                      </select>
-                    </label>
-                  )}
-                  <button className="rounded bg-white p-2 text-black disabled:opacity-50" disabled={loadingProfile}>
-                    {loadingProfile ? 'Loading profile…' : pendingProfile ? 'Open demo' : 'Try this profile'}
-                  </button>
-                  {pendingProfile && <button type="button" className="text-sm underline" onClick={() => setPendingProfile(null)}>Use another profile</button>}
-                  {profileError && <p role="alert" className="text-sm text-amber-200">{profileError}</p>}
-                </form>
-              )}
+              <AnimatePresence initial={false}>
+                {previewOpen && (
+                  <motion.div
+                    id="guest-preview-fields"
+                    className="overflow-hidden"
+                    initial={reduceMotion ? false : { height: 0, opacity: 0 }}
+                    animate={{ height: 'auto', opacity: 1 }}
+                    exit={reduceMotion ? { opacity: 0 } : { height: 0, opacity: 0 }}
+                    transition={{ duration: reduceMotion ? 0 : 0.26, ease: cinemaEase }}
+                  >
+                    <form className="guest-form" onSubmit={previewProfile} onPointerDown={markPointerFocus} onBlur={clearPointerFocus}>
+                      <label className="guest-field">
+                        <span className="sr-only">Public profile link or username</span>
+                        <input
+                          required
+                          maxLength={256}
+                          autoCapitalize="none"
+                          autoCorrect="off"
+                          spellCheck={false}
+                          placeholder="Profile link or @username"
+                          value={profile}
+                          onChange={event => setProfile(event.target.value)}
+                          disabled={loadingProfile || Boolean(pendingProfile)}
+                        />
+                      </label>
+                      {usernameOnly && !pendingProfile && (
+                        <fieldset className="guest-platforms" disabled={loadingProfile}>
+                          <legend className="sr-only">Platform for username</legend>
+                          {(['instagram', 'tiktok'] as const).map(item => (
+                            <label key={item}>
+                              <input type="radio" name="guest-platform" value={item} checked={platform === item} onChange={() => setPlatform(item)} />
+                              <PlatformIcon platform={item} />
+                              {item === 'instagram' ? 'Instagram' : 'TikTok'}
+                            </label>
+                          ))}
+                        </fieldset>
+                      )}
+                      {pendingProfile && (
+                        <label className="guest-field">
+                          Choose a creative role for {pendingProfile.name}
+                          <select required value={demoRole} onChange={event => setDemoRole(event.target.value)}>
+                            <option value="">Choose a role</option>
+                            {roleChoices.map(role => <option key={role.slug} value={role.slug}>{role.label}</option>)}
+                          </select>
+                        </label>
+                      )}
+                      {loadingProfile ? (
+                        <div className="preview-loading" role="status">
+                          <div className="preview-loading-track" aria-hidden="true" />
+                          <span>{lookupPhase === 'roles' ? 'Loading creative roles…' : 'Finding the public profile…'}</span>
+                          <small>{lookupPhase === 'roles' ? 'Choose a role next to personalize the preview.' : 'Checking the profile link or username you entered.'}</small>
+                        </div>
+                      ) : (
+                        <button className="guest-submit">
+                          View feed <ArrowRight size={16} aria-hidden="true" />
+                        </button>
+                      )}
+                      {pendingProfile && <button type="button" className="underline" onClick={() => setPendingProfile(null)}>Use another profile</button>}
+                      {profileError && <p role="alert" className="text-sm text-amber-200">{profileError}</p>}
+                    </form>
+                  </motion.div>
+                )}
+              </AnimatePresence>
             </div>
           </>
         )}
       </motion.main>
+      <dialog
+        ref={sheetRef}
+        className="auth-sheet"
+        aria-labelledby="auth-sheet-title"
+        onCancel={event => { event.preventDefault(); if (!authPending) setPanel('none') }}
+        onClick={event => { if (event.target === event.currentTarget && !authPending) setPanel('none') }}
+      >
+        {authSheetOpen && (
+          <form className="guest-form auth-sheet-form" onSubmit={submitEmailAuth} onPointerDown={markPointerFocus} onBlur={clearPointerFocus}>
+            <div className="auth-sheet-header flex items-center justify-between gap-3">
+              <h2 id="auth-sheet-title" className="text-sm font-medium">
+                {panel === 'signup' ? 'Create an account' : panel === 'login' ? 'Sign in with email' : panel === 'update_password' ? 'Set a new password' : 'Reset your password'}
+              </h2>
+              <button type="button" className="text-xs text-white/60 underline disabled:opacity-40" disabled={authPending} onClick={() => setPanel('none')}>Close</button>
+            </div>
+            {panel !== 'update_password' && (
+              <label className="guest-field">
+                Email
+                <input required type="email" autoComplete="email" placeholder="you@example.com" value={email} onChange={event => setEmail(event.target.value)} disabled={authPending} />
+              </label>
+            )}
+            {panel !== 'reset' && (
+              <label className="guest-field">
+                {panel === 'update_password' ? 'New password' : 'Password'}
+                <input
+                  required
+                  minLength={panel === 'signup' || panel === 'update_password' ? 8 : 1}
+                  type="password"
+                  autoComplete={panel === 'login' ? 'current-password' : 'new-password'}
+                  placeholder={panel === 'login' ? 'Your password' : 'At least 8 characters'}
+                  value={password}
+                  onChange={event => setPassword(event.target.value)}
+                  disabled={authPending}
+                />
+              </label>
+            )}
+            {panel === 'signup' && (
+              <>
+                <fieldset className="guest-platforms" disabled={authPending}>
+                  <legend className="sr-only">Social platform</legend>
+                  {(['instagram', 'tiktok'] as const).map(item => (
+                    <label key={item}>
+                      <input type="radio" name="signup-platform" value={item} checked={handlePlatform === item} onChange={() => setHandlePlatform(item)} />
+                      <PlatformIcon platform={item} />
+                      {item === 'instagram' ? 'Instagram' : 'TikTok'}
+                    </label>
+                  ))}
+                </fieldset>
+                <label className="guest-field">
+                  Your public {handlePlatform === 'instagram' ? 'Instagram' : 'TikTok'} username or link
+                  <input
+                    required
+                    maxLength={256}
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    placeholder={handlePlatform === 'instagram' ? '@username or instagram.com/username' : '@username or tiktok.com/@username'}
+                    value={handleInput}
+                    onChange={event => setHandleInput(event.target.value)}
+                    disabled={authPending}
+                  />
+                </label>
+              </>
+            )}
+            <button type="submit" className="guest-submit" disabled={authPending}>
+              {authPending
+                ? (panel === 'signup' ? 'Setting up your profile…' : panel === 'login' ? 'Signing in…' : panel === 'update_password' ? 'Updating password…' : 'Sending reset link…')
+                : (panel === 'signup' ? 'Create account' : panel === 'login' ? 'Sign in' : panel === 'update_password' ? 'Update password' : 'Send reset link')}
+              {!authPending && <ArrowRight size={16} aria-hidden="true" />}
+            </button>
+            {panel === 'login' && (
+              <button type="button" className="mx-auto text-xs text-white/60 underline underline-offset-4 disabled:opacity-40" disabled={authPending} onClick={() => setPanel('reset')}>
+                Forgot password?
+              </button>
+            )}
+            {(panel === 'reset' || panel === 'update_password') && (
+              <button type="button" className="mx-auto text-xs text-white/60 underline underline-offset-4 disabled:opacity-40" disabled={authPending} onClick={() => setPanel('login')}>
+                Back to sign in
+              </button>
+            )}
+            {authNotice && <p role="status" className="text-xs text-emerald-200">{authNotice}</p>}
+            {authError && <p role="alert" className="text-xs text-amber-200">{authError}</p>}
+          </form>
+        )}
+      </dialog>
     </div>
   )
 }

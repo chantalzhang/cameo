@@ -152,7 +152,7 @@ class PublicPreviewDatabaseTests(MemberDatabaseCase):
         self.fetch.assert_called_once()
         self.connection.execute("""
             insert into public.public_profile_previews (platform, username)
-            select 'instagram', 'budget_' || i from generate_series(1, 19) i
+            select 'instagram', 'budget_' || i from generate_series(1, 999) i
         """)
         self.assertEqual(self.lookup('another_artist').status_code, 429)
         self.fetch.assert_called_once()

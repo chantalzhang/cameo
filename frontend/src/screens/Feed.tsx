@@ -745,8 +745,15 @@ function FeedContent({ mode, preview, feedKey, matchFixture, likeTutorial }: {
       </div>
 
       {mode !== 'demo' && !entries.length && loading && !page.notice && !likeNotice && (
-        <div className="feed-loader" role="status" aria-label="Loading feed">
-          <span className="feed-loader-mark">cameo.</span>
+        <div className="feed-loader" role="status" aria-label={preview ? undefined : 'Loading feed'}>
+          <span className="feed-loader-mark" aria-hidden={preview ? true : undefined}>cameo.</span>
+          {preview && (
+            <div className="preview-loading preview-loading--feed">
+              <div className="preview-loading-track" aria-hidden="true" />
+              <span>Building @{preview.username}’s feed…</span>
+              <small>Looking for creators they could collaborate with.</small>
+            </div>
+          )}
         </div>
       )}
       {mode !== 'demo' && ((entries.length && (page.notice || likeNotice)) || (!entries.length && (!loading || page.notice || likeNotice))) && (

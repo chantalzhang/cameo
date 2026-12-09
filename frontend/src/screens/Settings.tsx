@@ -22,7 +22,7 @@ export default function Settings() {
       <header className="cameos-brand"><span className="cameos-display">cameo.</span></header>
       <main className="cameos-main">
         <h1>{preview.name}</h1>
-        <p>@{preview.username} · {preview.platform} · unverified preview</p>
+        <p>@{preview.username} · {preview.platform}</p>
         <p className="mt-4 whitespace-pre-wrap">{preview.bio}</p>
         <h2 className="settings-section-title">Demo profile</h2>
         <p>{[...preview.roles, ...preview.styles].map(tag => tag.replaceAll('_', ' ')).join(' · ') || 'No creative tags inferred. Showing a general feed.'}</p>

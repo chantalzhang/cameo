@@ -218,13 +218,34 @@ def preview(body: PreviewInput, response: Response):
         cached = connection.execute(
             "select profile from public.public_profile_previews where platform = %s and username = %s", (platform, username)
         ).fetchone()
-        if cached:
-            if cached["profile"] is not None:
-                return cached["profile"]
+        if cached and cached["profile"] is None:
             raise HTTPException(429, "This profile was requested recently. Try another profile or retry in a few minutes.")
         catalog = catalog_profile(connection, platform, username, profile_url)
-        if catalog:
-            return catalog
+        known = (cached["profile"] if cached else None) or catalog
+        if known and known.get("roles"):
+            return known
+        if known and (known.get("bio") or ""):
+            roles = connection.execute("select slug, label from public.creative_roles order by slug").fetchall()
+            styles = connection.execute("select slug, label from public.creative_styles order by slug").fetchall()
+            inferred = infer_profile_with_openrouter(
+                name=known.get("name") or username, username=username, bio=known.get("bio") or "", posts=[],
+                valid_roles=roles, valid_styles=styles,
+            ) or {}
+            if inferred.get("roles"):
+                snapshot = {**known, "roles": inferred.get("roles", []), "styles": inferred.get("styles", [])}
+                if cached:
+                    connection.execute(
+                        "update public.public_profile_previews set profile = %s where platform = %s and username = %s",
+                        (Jsonb(snapshot), platform, username),
+                    )
+                else:
+                    connection.execute(
+                        "insert into public.public_profile_previews (platform, username, profile) values (%s, %s, %s)",
+                        (platform, username, Jsonb(snapshot)),
+                    )
+                return snapshot
+            if cached:
+                return known
         used = connection.execute("""
             select count(*) as n from public.public_profile_previews
             where requested_at >= now() - interval '1 hour'
